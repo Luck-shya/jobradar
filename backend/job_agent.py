@@ -1069,6 +1069,13 @@ def load_jd_map() -> dict:
         return {}
 
 
+def relabel_org(j: dict) -> str:
+    """Re-derive a news item's organisation on every run, so items stored before a labelling fix get
+    corrected too (POWERGRID was stored as 'SSC' because the SSC query found it).
+    Order: official site host > organisation named in headline/summary > stored org if the text mentions it."""
+    return org_from_host(j.get("official_url", "")) or detect_org(j.get("title", ""), j.get("org", ""), j.get("summary", ""))
+
+
 def feed_duplicate_ids(jobs: list[dict]) -> set:
     """IDs of news items that repeat an earlier news item (oldest copy is kept)."""
     dups, seen = set(), []
@@ -1095,6 +1102,8 @@ def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) 
         # re-apply today's title rules, so filter fixes also clean jobs already in the feed
         if alive and not title_rules(j.get("title", ""), j.get("sector", ""), j.get("summary", ""), cfg)[0]:
             # recomputed every run so editing priority_keywords re-ranks the existing feed too
+            if j.get("is_news") and j.get("sector") == "Govt":
+                j["org"] = relabel_org(j)
             j["priority"] = job_priority(j.get("sector", ""), j.get("title", ""), j.get("org", ""), j.get("summary", ""), cfg)
             if not j.get("snippet"):
                 j["snippet"] = make_snippet(j.get("title", ""), j.get("summary", ""))
