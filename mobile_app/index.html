@@ -147,7 +147,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.4.1';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -390,7 +390,7 @@ function visibleJobs(which = chip) {
   });
   if (which === 'fit') {
     if (!vault) return [];
-    return list.map(j => [j, fitFor(j).score]).filter(([, sc]) => sc >= 70).sort((x, y) => y[1] - x[1]).map(([j]) => j);
+    return list.map(j => [j, fitFor(j).score]).filter(([, sc]) => sc >= 75).sort((x, y) => y[1] - x[1]).map(([j]) => j);
   }
   // high priority (SDE roles, defence govt) first, newest first within each group
   return list.sort((x, y) => (isHigh(y) - isHigh(x)) || String(y.first_seen).localeCompare(String(x.first_seen)));
@@ -398,7 +398,7 @@ function visibleJobs(which = chip) {
 
 /* ---------- candidate fit (0-100), computed ON THE PHONE ----------
    The resume and preferences live in the encrypted vault and never reach the scraper, so the score cannot be
-   computed on the backend without publishing them. Weights: skills in the JD 45, eligibility 30, preferences 25;
+   computed on the backend without publishing them. Weights: skills in the JD 60, eligibility 25, preferences 15;
    with no JD text the skills part is left out (not counted as zero) and the card says so. */
 const splitList = v => String(v || '').split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
 let factsMemo = { stamp: -1, f: null };
@@ -413,10 +413,10 @@ function fitFor(j) {
   const a = analyzeJob(text, f);
   const parts = [];
   const skill = a.jdSkills.size ? a.matched.length / a.jdSkills.size : null;
-  if (skill != null) parts.push([45, skill]);
+  if (skill != null) parts.push([60, skill]);
   const gaps = a.checks.filter(c => c.status === 'gap'), warns = a.checks.filter(c => c.status === 'warn');
   const oks = a.checks.filter(c => c.status === 'ok');
-  parts.push([30, gaps.length ? 0.15 : warns.length ? 0.65 : oks.length ? 1 : 0.75]);
+  parts.push([25, gaps.length ? 0.15 : warns.length ? 0.65 : oks.length ? 1 : 0.75]);
   const cat = jobCat(j);
   const secOn = { private_sde: prefs.sectors?.private, govt_tech: prefs.sectors?.govt, defence_officer: prefs.sectors?.defence }[cat];
   const pref = [secOn === false ? 0 : 1];
@@ -434,11 +434,11 @@ function fitFor(j) {
     if (pay.basis === 'basic') payNote = 'pay stated as basic only';
     else if (top != null) { pref.push(top >= minL ? 1 : 0.2); if (top < minL) payNote = `below your ₹${minL} LPA`; }
   }
-  parts.push([25, pref.reduce((n, x) => n + x, 0) / pref.length]);
+  parts.push([15, pref.reduce((n, x) => n + x, 0) / pref.length]);
   const w = parts.reduce((n, [wt]) => n + wt, 0);
   let score = Math.round(100 * parts.reduce((n, [wt, v]) => n + wt * v, 0) / w);
   if (gaps.some(g => g.label === 'Experience' || g.label === 'Degree')) score = Math.min(score, 40);
-  if (skill == null) score = Math.min(score, 85);    // no skills to compare: never claim a near-perfect fit
+  if (skill == null) score = Math.min(score, 70);    // no skills to compare: stays out of ★ Top fit (75%+)
   const out = { score, matched: a.matched, missing: a.missing, gaps: gaps.map(g => g.label), skillKnown: skill != null,
     hasJD: !!jdText, sectorOff: secOn === false, payNote };
   fitCache.set(key, out);
@@ -559,7 +559,7 @@ function jobCard(j) {
     <p class="mt-1 truncate text-[10px] text-slate-400">${esc(meta)}</p>
     <div class="mt-2 flex items-center gap-1.5">
       ${j.sector === 'Govt'
-        ? `<button data-act="guide" data-id="${esc(j.id)}" class="h-9 min-w-0 flex-1 truncate rounded-lg bg-indigo-600 px-2 text-sm font-semibold text-white active:bg-indigo-700">Apply · steps</button>`
+        ? `<button data-act="guide" data-id="${esc(j.id)}" aria-label="Apply: step-by-step guide" title="Step-by-step guide" class="h-9 min-w-0 flex-1 truncate rounded-lg bg-indigo-600 px-2 text-sm font-semibold text-white active:bg-indigo-700">Apply ›</button>`
         : `<a href="${esc(applyUrl)}" target="_blank" rel="noopener noreferrer" data-act="open" data-id="${esc(j.id)}"
          class="h-9 min-w-0 flex-1 rounded-lg bg-indigo-600 text-center text-sm font-semibold leading-9 text-white active:bg-indigo-700">${applyLabel} ↗</a>`}
       ${iconBtn('prep', j.id, ICON.prep, 'Prep strategy', false, '')}
@@ -1218,7 +1218,7 @@ function prefsHTML() {
       <p class="mt-1 text-xs ${sum.sample ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500'}">${sum.sample ? 'Still built from sample data: import your resume PDF above.' : 'Built only from your vault and resume; updates as they change.'}</p>
 
       <h2 class="mt-5 font-semibold">Preferences</h2>
-      <p class="text-xs text-slate-500">Used for the Fit score on each job and the ★ Top fit list. Nothing here hides jobs except the search window.</p>
+      <p class="text-xs text-slate-500">Used for the Fit score on each job and the ★ Top fit list (75%+). Nothing here hides jobs except the search window.</p>
       <div class="mt-3 grid gap-3 sm:grid-cols-2">
         <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 sm:col-span-2">Target roles (comma-separated)
           <input data-pf="roles" value="${esc(pf.roles)}" placeholder="SDE 1, Backend Developer" class="${cls}"></label>
