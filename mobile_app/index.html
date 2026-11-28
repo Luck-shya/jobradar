@@ -115,7 +115,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.3.1';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -206,11 +206,12 @@ const FALLBACK_CFG = {
     'short service commission', 'technical entry'],
   officer_entry_keywords: ['afcat', 'air force common admission test', 'ncc special entry', 'ncc entry', 'gate entry', 'flying branch',
     'ground duty', 'cds', 'combined defence services', 'tgc', 'technical graduate course', 'ssc tech', 'ssc technical', 'ssc (tech)',
-    'short service commission', 'territorial army', 'inet', 'indian navy entrance test', 'ssc executive', 'ssc officer', 'ssc it',
-    'executive branch', 'naval architect', 'assistant commandant', 'capf', 'capf ac', 'central armed police forces'],
+    'short service commission', 'territorial army', 'inet', 'indian navy entrance test', 'ssc executive', 'ssc officer', 'ssc it', 'executive branch', 'naval architect', 'assistant commandant',
+    'capf ac', 'capf (ac)', 'capf assistant commandant'],
   exclude_title_keywords: ['senior', 'sr', 'sr.', 'lead', 'principal', 'manager', 'solution architect', 'solutions architect',
     'software architect', 'director', 'intern', 'agniveer', 'agnipath', 'navik', 'yantrik', 'airmen', 'group x', 'group y',
     'constable', 'soldier', 'sailor', '10+2', 'nda', 'national defence academy', 'tradesman',
+    'sub inspector', 'ldce', 'mock tests', 'exam dates', 'question paper', 'gl.inet', 'hackers', 'malware',
     'iii', 'l3', 'level 3', 'level-3', 'iv', 'l4', 'level 4',
     'answer key', 'admit card', 'result', 'results', 'response sheet', 'selection panel', 'shortlisted', 'shortlist',
     'merit list', 'syllabus', 'exam city', 'eligible/ineligible', 'ineligible', 'eligible list', 'list of candidates',
@@ -225,8 +226,8 @@ const FALLBACK_CFG = {
   priority_keywords: ['drdo', 'rac', 'defence', 'defense', 'ada', 'hal', 'hindustan aeronautics', 'bel', 'bharat electronics', 'bdl',
     'bharat dynamics', 'beml', 'midhani', 'grse', 'mazagon', 'goa shipyard', 'cochin shipyard', 'ordnance', 'indian army', 'indian navy',
     'indian air force', 'afcat', 'tgc', 'ssc tech', 'short service commission', 'coast guard', 'brahmos', 'dpsu',
-    'dgqa', 'military engineer services', 'mes', 'cds', 'combined defence services', 'inet', 'territorial army',
-    'assistant commandant', 'capf', 'naval architect'],
+    'dgqa', 'military engineer services', 'mes', 'cds', 'combined defence services', 'indian navy entrance test', 'territorial army',
+    'assistant commandant', 'capf ac', 'naval architect'],
   other_disciplines: ['civil', 'mechanical', 'electrical', 'chemical', 'aeronautical', 'architecture', 'horticulture',
     'agriculture', 'dental', 'ayurveda', 'ayush', 'homoeopathy', 'unani', 'veterinary', 'pharmacy', 'nursing', 'medical'],
   linkedin_keywords: ['Software Engineer fresher', 'SDE 1', 'Junior Software Engineer', 'QA Engineer', 'Technical Support Engineer', 'Systems Analyst'],
