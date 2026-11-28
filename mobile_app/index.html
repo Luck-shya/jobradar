@@ -115,7 +115,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.3.6';
+const APP_VERSION = '2.3.7';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1311,6 +1311,7 @@ const RESUME_CSS = `
            padding-bottom: 1.5pt; border-bottom: 0.75pt solid #000; break-after: avoid; page-break-after: avoid; }
   .rz h3 { font-size: 10.5pt; margin: 6pt 0 1pt; break-after: avoid; page-break-after: avoid; }
   .rz p { margin: 0 0 3pt; }
+  .rz p.role { margin: 5pt 0 1.5pt; break-after: avoid; page-break-after: avoid; }
   .rz ul { margin: 0 0 4pt; padding-left: 14pt; }
   .rz li { margin: 0 0 1.5pt; break-inside: avoid; page-break-inside: avoid; }
   .rz a { color: #000; text-decoration: none; }`;
@@ -1332,6 +1333,8 @@ function resumeHTML(md) {
     if ((m = line.match(/^[-*•]\s+(.+)/))) { if (!list) { out.push('<ul>'); list = true; } out.push(`<li>${mdInline(m[1])}</li>`); continue; }
     closeList();
     if (inHeader) { out.push(`<p class="contact">${mdInline(line)}</p>`); continue; }
+    // a role / degree line with dates ("Associate Engineer, Acme (Aug 2024 - present)") reads as a sub-heading
+    if (DATE_RANGE_RE.test(line) && !/^[^:]{2,40}:\s/.test(line)) { out.push(`<p class="role"><strong>${mdInline(line)}</strong></p>`); continue; }
     if ((m = line.match(/^([^:]{2,40}):\s+(.+)$/)) && !/https?$/i.test(m[1])) { out.push(`<p><strong>${mdInline(m[1])}:</strong> ${mdInline(m[2])}</p>`); continue; }
     out.push(`<p>${mdInline(line)}</p>`);
   }
