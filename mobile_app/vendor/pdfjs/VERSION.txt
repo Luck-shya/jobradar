@@ -1,0 +1,1 @@
+pdfjs-dist 6.5.438 (Apache-2.0) from npm, unmodified. https://github.com/mozilla/pdf.js
