@@ -115,7 +115,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.3.2';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -449,7 +449,7 @@ function jobCard(j) {
       ${iconBtn('applied', j.id, ICON.applied(st.applied), st.applied ? 'Applied' : 'Mark applied', st.applied, 'border-emerald-400 bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300')}
       ${iconBtn('more', j.id, ICON.more, 'More', false, '')}
     </div>
-    <div data-more="${esc(j.id)}" hidden class="mt-2 flex items-center justify-end gap-4 text-xs text-slate-500">
+    <div data-more="${esc(j.id)}" class="mt-2 hidden items-center justify-end gap-4 text-xs text-slate-500">
       ${j.official_url && j.official_url !== applyUrl ? `<a href="${esc(j.official_url)}" target="_blank" rel="noopener noreferrer">Notice ↗</a>` : ''}
       <button data-act="copylink" data-id="${esc(j.id)}">Copy link</button>
       <button data-act="hide" data-id="${esc(j.id)}">${st.hidden ? 'Unhide' : 'Hide'}</button>
@@ -526,7 +526,7 @@ $('#job-list').addEventListener('click', e => {
   if (!b) return;
   const id = b.dataset.id, act = b.dataset.act;
   if (act === 'open') return;          // native link
-  if (act === 'more') { const m = $(`[data-more="${CSS.escape(id)}"]`); if (m) m.hidden = !m.hidden; return; }
+  if (act === 'more') { const m = $(`[data-more="${CSS.escape(id)}"]`); if (m) { m.classList.toggle('hidden'); m.classList.toggle('flex'); } return; }
   if (act === 'save') setStatus(id, 'saved');
   if (act === 'applied') setStatus(id, 'applied');
   if (act === 'hide') { setStatus(id, 'hidden'); toast((jobStatus[id] || {}).hidden ? 'Hidden' : 'Restored'); }
