@@ -115,7 +115,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.3.3';
+const APP_VERSION = '2.3.4';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -202,11 +202,12 @@ const FALLBACK_CFG = {
     'qa', 'quality assurance', 'test engineer', 'sdet', 'technical support', 'support engineer',
     'systems analyst', 'system analyst', 'scientist b', "scientist 'b'", 'scientist-b', "scientist 'sc'",
     'scientist/engineer', 'scientist / engineer', 'scientific officer', 'it officer', 'specialist officer', 'technical officer',
-    'trainee engineer', 'project engineer', 'management trainee', 'technical graduate course', 'tgc', 'afcat', 'ssc tech',
+    'trainee engineer', 'probationary engineer', 'project engineer', 'management trainee', 'technical graduate course', 'tgc', 'afcat', 'ssc tech',
     'short service commission', 'technical entry'],
   officer_entry_keywords: ['afcat', 'air force common admission test', 'ncc special entry', 'ncc entry', 'gate entry', 'flying branch',
     'ground duty', 'cds', 'combined defence services', 'tgc', 'technical graduate course', 'ssc tech', 'ssc technical', 'ssc (tech)',
-    'short service commission', 'territorial army', 'inet', 'indian navy entrance test', 'ssc executive', 'ssc officer', 'ssc it', 'executive branch', 'naval architect', 'assistant commandant',
+    'short service commission', 'territorial army', 'inet', 'indian navy entrance test', 'ssc executive', 'ssc officer', 'ssc it', 'executive branch', 'technical branch', 'ssc/pc', 'pc technical',
+    'naval architect', 'assistant commandant',
     'capf ac', 'capf (ac)', 'capf assistant commandant'],
   exclude_title_keywords: ['senior', 'sr', 'sr.', 'lead', 'principal', 'manager', 'solution architect', 'solutions architect',
     'software architect', 'director', 'intern', 'agniveer', 'agnipath', 'navik', 'yantrik', 'airmen', 'group x', 'group y',
@@ -1271,7 +1272,8 @@ function factCheck(output, job, jd) {
     if (!baseLow.includes(m[0].toLowerCase()) && !allowLow.includes(m[1].toLowerCase())) flags.set('o' + m[0], `Organisation “${m[0]}” is not in your resume`);
   }
   for (const m of output.matchAll(/\b(M\.?\s?Tech|MBA|MCA|M\.?\s?Sc|Ph\.?\s?D)\b/g)) {
-    if (!compact.includes(m[1].toLowerCase().replace(/[\s.]/g, ''))) flags.set('d' + m[1], `Degree “${m[1]}” is not in your vault`);
+    const degRe = new RegExp('(?<![a-z])' + m[1].replace(/[\s.]/g, '').split('').join('[\\s.]?') + '(?![a-z])', 'i');
+    if (!degRe.test(base)) flags.set('d' + m[1], `Degree “${m[1]}” is not in your vault`);
   }
   return [...flags.values()];
 }
@@ -1988,16 +1990,18 @@ function mineResume(md) {
   // --- education
   const edu = secLines(secs, /educat|academic|qualif/);
   const eduLines = edu.length ? edu : text.split('\n');
-  const segs = eduLines.flatMap(l => l.split(/\s+[·|•;]\s+/)).map(s => s.replace(/^[-*]\s*/, '').trim()).filter(Boolean);
+  const segs = eduLines.flatMap(l => l.split(/\s+[·|•;]\s+|\s+(?=(?:Class\s*(?:X|10)(?![I\d])|10th\b|SSC\b|Matric))/i)).map(s => s.replace(/^[-*]\s*/, '').trim()).filter(Boolean);
   const DEG_RE = /\b(B\.?\s?Tech|B\.?\s?E\b|Bachelor of (Technology|Engineering)|BCA|MCA|M\.?\s?Tech|B\.?\s?Sc)/i;
   const SCHOOL_RE = /\b(XII|12th|X|10th|Class\s*1[02]|HSC|SSC|Secondary|Matric\w*|Intermediate|AISS?CE)\b/i;
+  let degBlock = '';
   const degIdx = eduLines.findIndex(l => DEG_RE.test(l));
   if (degIdx >= 0) {
     // The degree often spans two lines ("Bachelor of Technology in IT" / "College, University | 2021 - 2025 | CGPA 9.0")
     const next = eduLines[degIdx + 1] || '';
     const block = eduLines[degIdx] + (next && !DEG_RE.test(next) && !SCHOOL_RE.test(next) && !/^#/.test(next) ? ' | ' + next : '');
     const degSeg = block.replace(/^[-*]\s*/, '');
-    const parts = degSeg.split(/\s*[|·•,;]\s*|\s+[-–—]\s+(?=[A-Z])/).map(s => s.replace(/[()]/g, '').trim()).filter(Boolean);
+    degBlock = degSeg;
+    const parts = degSeg.split(/\s*[|·•,;]\s*|\s+[-–—]\s+(?=[A-Z])|\s+(?:from|at)\s+(?=[A-Z])/).map(s => s.replace(/[()]/g, '').trim()).filter(Boolean);
     const deg = degSeg.match(/\b(B\.?\s?Tech|B\.?\s?E\b|Bachelor of (?:Technology|Engineering)|BCA|MCA|M\.?\s?Tech|B\.?\s?Sc)/i)[1];
     put('B.Tech', 'Degree', /tech|technology/i.test(deg) && !/^m/i.test(deg) ? 'B.Tech' : /^b\.?\s?e|engineering/i.test(deg) ? 'B.E.' : deg.toUpperCase().replace(/\s/g, ''));
     const br = degSeg.match(/(Computer Science(?:\s*(?:&|and)\s*Engineering)?|Information Technology|\bCSE\b|\bIT\b(?=[\s,)]))/i)
@@ -2012,13 +2016,16 @@ function mineResume(md) {
     if (rng) { put('B.Tech', 'Duration', `${rng[1]} – ${rng[2]}`); if (/\d/.test(rng[2])) put('B.Tech', 'Passing year', rng[2]); }
     else { const y = degSeg.match(/(?:class of|batch|expected|graduat\w*|passing)?\s*\(?((?:19|20)\d\d)\)?/i); if (y) put('B.Tech', 'Passing year', y[1]); }
   }
-  const cg = flat.match(/\b(?:CGPA|C\.G\.P\.A|GPA|CPI|OGPA)\b\s*(?:of|:|-)?\s*([0-9](?:\.\d{1,2})?)\s*(?:\/\s*(10|4))?/i)
-    || flat.match(/\b([0-9]\.\d{1,2})\s*\/\s*10\b/);
+  const cgpaIn = t => t.match(/\b(?:CGPA|C\.G\.P\.A|GPA|CPI|OGPA)\b\s*(?:of|:|-)?\s*(10(?:\.0+)?|[0-9](?:\.\d{1,2})?)(?![\d.]|th|st|nd|rd)\s*(?:\/\s*(10|4))?/i)
+    || t.match(/\b(10(?:\.0+)?|[0-9]\.\d{1,2})\s*(?:\/\s*(10|4)\s*)?(?:CGPA|GPA|CPI)\b/i)
+    || t.match(/\b([0-9]\.\d{1,2})\s*\/\s*(10)\b/);
+  const cg = (degBlock && cgpaIn(degBlock)) || cgpaIn(flat);
   if (cg) put('B.Tech', 'CGPA', `${cg[1]} / ${cg[2] || 10}`);
   const school = (re, sec) => {
     const s = segs.find(x => re.test(x));
     if (!s) return;
-    const pct = s.match(/(\d{2}(?:\.\d{1,2})?)\s*%/) || s.match(/(?:CGPA|GPA)\s*:?\s*(\d{1,2}(?:\.\d{1,2})?)/i);
+    const pct = s.match(/(\d{2}(?:\.\d{1,2})?)\s*%/) || s.match(/(?:CGPA|GPA)\s*:?\s*(\d{1,2}(?:\.\d{1,2})?)/i)
+      || s.match(/(\d{1,2}(?:\.\d{1,2})?)\s*(?:\/\s*10\s*)?(?:CGPA|GPA)\b/i);
     if (pct) put(sec, 'Percentage', pct[0].includes('%') ? `${pct[1]}%` : `${pct[1]} CGPA`);
     const board = [...s.matchAll(/\b(CBSE|ICSE|ISC|IB|NIOS|(?:[A-Z][a-z]+\s)?State Board|RBSE|BSEB|[A-Z]{2,4}BSE|[A-Z][a-z]+ Board)\b/g)]
       .map(m => m[1]).find(b => !/^(HSC|SSC)$/.test(b));
