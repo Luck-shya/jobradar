@@ -95,6 +95,48 @@ You need to redo steps 1–3 if you reinstall the app, clear Chrome's site data,
 Without a token, filter changes in the app still apply on your phone, but they can only hide jobs.
 They can't add jobs the scraper never collected.
 
+## 9. Resume tailoring (v2.1)
+
+1. **Resume tab:** replace the sample with your real resume in Markdown (`## Section`, `- bullet`,
+   `Label: a, b, c` for skills). Lines starting with `REPLACE:` are sample text. The resume is saved inside
+   the vault, so it's encrypted if you set a passphrase.
+2. On any job, tap **Tailor resume**. You get:
+   - **Keyword match:** job keywords found in your resume, and the ones missing from it.
+   - **Eligibility:** degree, branch, marks cut-offs, experience, GATE, age and batch, checked against your vault.
+   - **Tailored summary:** built only from your vault facts. You can edit it.
+   - **Your most relevant bullets**, and a **tailored resume** with bullets and skills reordered for this job.
+     It never adds anything you didn't write.
+3. **Job descriptions:** the scraper now saves full descriptions for new LinkedIn matches and the eligibility
+   section of govt notices that have a detail page. News items only have a headline, so tap
+   **Paste from clipboard** after copying the description from the job page.
+4. **AI rewriting (optional):**
+   - Free: **Copy AI prompt** and paste it into the Claude, ChatGPT or Gemini app.
+   - With your own API key (Resume tab → AI rewriting): **Generate with AI** runs inside the app.
+     Your email and phone are replaced with placeholders before sending (on by default). Provider usage may be billed.
+
+## 10. Autofill userscript
+
+Chrome on Android can't run extensions or userscripts, so autofill runs on **desktop Chrome** or **Firefox for Android**:
+
+1. Install **Tampermonkey** in that browser.
+2. Open `https://luck-shya.github.io/jobradar/jobradar_autofill.user.js` and click **Install**.
+   Tampermonkey will update it from this URL automatically.
+3. Open `https://luck-shya.github.io/jobradar/` in **that same browser**. On your phone, use Vault → **Export backup**
+   to save a backup file. In the desktop app, use Vault → **Import…** to load it, then unlock.
+4. Vault tab → **Send vault to autofill**. You should see "Autofill script saved N fields (encrypted)".
+5. On an application page, a purple **JR** button appears when it recognises fields. Tap it, unlock with your
+   passphrase, then **Fill this page**. Filled fields get a purple outline, and **Undo** restores them.
+
+What it will and won't do:
+- It fills only empty fields unless you choose **Fill + overwrite**. It **never submits** a form.
+- It never fills captcha, OTP, password, Aadhaar, PAN or bank fields.
+- It maps fields by label text, so check every field before submitting, especially on govt portals.
+- **Workday:** text fields work. Its custom dropdowns are not native selects, so pick those by hand.
+- **Naukri:** "Apply" mostly uses your Naukri profile, so there is little to fill.
+- **Plain-HTTP govt sites:** the browser blocks decryption there. Unlock once on any HTTPS page with
+  "Remember for 15 min" ticked, then reload the HTTP page.
+- **Auto-fill per site** (panel checkbox): fills empty fields as the page loads, but only while the vault is unlocked.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
@@ -105,6 +147,9 @@ They can't add jobs the scraper never collected.
 | "Save state" step fails with 403 | Step 2.2 (Read and write permissions) is missing. |
 | App doesn't update after you change files | Bump `VERSION` in `mobile_app/sw.js`, then tap **Reload** on the banner. |
 | No feed in the app | Check that the first workflow run succeeded and Pages source = GitHub Actions. |
+| "Tailor resume" only has the headline | The job came from a news feed or an old run. Paste the description from the job page. |
+| "Generate with AI" says Network/CORS error | That provider blocks browser calls. Use **Copy AI prompt**, or another provider. |
+| JR button never appears | Tampermonkey is off for that site, or the page has fewer than 2 recognised fields. Use the Tampermonkey menu → *JobRadar: open panel*. |
 
 Local test without GitHub: `python backend/job_agent.py --dry-run -v` scrapes and prints every
 keep/skip decision, and writes nothing.
