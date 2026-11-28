@@ -3,7 +3,7 @@
    - feed (data/jobs.json): network-first, falls back to the last saved copy offline
    - Web Push: shows the digest notification and opens the app on tap
    Bump VERSION whenever index.html / app.css / icons change so phones pick up the update. */
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const SHELL_CACHE = `jr-shell-${VERSION}`;
 const DATA_CACHE = 'jr-data-v1';
 const SHELL = ['./', './index.html', './manifest.json', './app.css',
