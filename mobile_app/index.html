@@ -115,7 +115,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.3.4';
+const APP_VERSION = '2.3.5';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -192,6 +192,7 @@ const DEFAULT_SOURCES = [
   { id: 'news_def_cg_capf', name: 'Defence: Coast Guard & CAPF AC', sector: 'Govt' },
   { id: 'news_psu_get', name: 'News: PSU Engineer Trainee', sector: 'Govt' },
   { id: 'news_defence', name: 'News: Defence R&D / DPSU', sector: 'Govt' },
+  { id: 'ats_boards', name: 'Company career boards (Greenhouse/Lever)', sector: 'Private' },
   { id: 'linkedin', name: 'LinkedIn (guest search)', sector: 'Private' }
 ];
 const FALLBACK_CFG = {
@@ -460,9 +461,14 @@ function jobCard(j) {
 
 function renderJobs() {
   const sub = $('#hdr-sub');
-  const failed = (feed?.sources || []).filter(s => s.enabled && s.ok === false).length;
+  const failedSrc = (feed?.sources || []).filter(s => s.enabled && s.ok === false);
+  const failed = failedSrc.length;
+  // LinkedIn blocking GitHub's servers is routine and has a fallback (company career boards); say that plainly
+  // instead of a generic alarm. Any other failed source still gets the amber notice.
+  const onlyLinkedIn = failed > 0 && failedSrc.every(s => s.id === 'linkedin');
   if (feed) {
-    sub.textContent = `Updated ${timeAgo(feed.generated_at)}${failed ? ` · ${failed} source${failed > 1 ? 's' : ''} failed` : ''}${feedFromCache ? ' · offline' : ''}`;
+    const failNote = !failed ? '' : onlyLinkedIn ? ' · LinkedIn blocked' : ` · ${failed} source${failed > 1 ? 's' : ''} failed`;
+    sub.textContent = `Updated ${timeAgo(feed.generated_at)}${failNote}${feedFromCache ? ' · offline' : ''}`;
   } else {
     sub.textContent = feedError ? 'Feed unavailable' : 'Loading…';
   }
@@ -482,6 +488,12 @@ function renderJobs() {
   if (feedError && !feed) {
     notice.classList.remove('hidden');
     notice.innerHTML = `<b>No feed yet.</b> ${esc(feedError)}.<br>Run the GitHub Action once (Actions → JobRadar scraper → Run workflow), then tap refresh.`;
+  } else if (onlyLinkedIn) {
+    const boards = (feed?.sources || []).find(s => s.id === 'ats_boards');
+    notice.classList.remove('hidden');
+    notice.innerHTML = `LinkedIn blocked GitHub's server on the last run (it often does this to cloud servers).
+      ${boards?.ok ? 'Company career boards were still checked. ' : ''}LinkedIn jobs found earlier stay listed.
+      <button data-goto="settings" class="font-semibold underline">Details</button>`;
   } else if (failed) {
     notice.classList.remove('hidden');
     notice.innerHTML = `${failed} source${failed > 1 ? 's' : ''} failed on the last run. <button data-goto="settings" class="font-semibold underline">See which</button>`;
