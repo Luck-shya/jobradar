@@ -96,5 +96,18 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: mobile_app
-      - id: deploy
+      # deploy-pages sometimes can't see the artifact that was uploaded seconds earlier ("No artifacts named
+      # github-pages were found"; runs #9, #12, #21). Wait and try once more before failing the run.
+      - id: deploy_try1
         uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - name: Wait before retrying the Pages deploy
+        if: steps.deploy_try1.outcome == 'failure'
+        run: sleep 30
+      - id: deploy_try2
+        if: steps.deploy_try1.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+      - id: deploy
+        name: Pages URL
+        if: always()
+        run: echo "page_url=${{ steps.deploy_try1.outputs.page_url || steps.deploy_try2.outputs.page_url }}" >> "$GITHUB_OUTPUT"
