@@ -5,24 +5,17 @@ backend/job_agent.py - headless cloud job scraper for GitHub Actions ($0/month).
 Each run:
   1. load backend/config.json, then overlay config/settings.json (pushed from the phone app)
   2. scrape enabled sources (ISRO page, Google News RSS, LinkedIn guest search, custom RSS)
-  3. filter for B.Tech tech roles; skip anything already in backend/state/seen.json
-  4. enrich new govt matches from the notice page / PDF (deadline, degree, GATE)
-  5. write mobile_app/data/jobs.json (the PWA feed) and the dedupe state
-  6. notify: Web Push digest (VAPID) and/or Telegram
+  3. filter for B.Tech tech roles (SDE-only private, defence-first govt); skip anything already seen
+  4. deep-fetch the job page / notice PDF (Brave Search fallback when blocked and details are missing)
+  5. write mobile_app/data/jobs.json + jd.json (the PWA feed) and the dedupe state
+  No notifications: the feed in the app is the only output.
 
 Local commands:
-  python backend/job_agent.py --dry-run       scrape + print; writes nothing, notifies nobody
-  python backend/job_agent.py --seed          store everything, notify nobody
-  python backend/job_agent.py --gen-vapid     create Web Push keys for GitHub secrets
-  python backend/job_agent.py --test-notify   send a test push / Telegram using env secrets
+  python backend/job_agent.py --dry-run       scrape + print; writes nothing
+  python backend/job_agent.py --seed          store everything (first run)
 
 Environment (GitHub Actions secrets):
-  VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY, VAPID_SUBJECT   Web Push signing keys (--gen-vapid)
-  WEB_PUSH_SUBSCRIPTIONS                              JSON copied from the app (object, array, or one per line)
-  BRAVE_SEARCH_API_KEY                                optional: search fallback for blocked/empty job pages
-  TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID                optional Telegram channel
-  NOTIFY_MODE   auto (default: push, Telegram if push fails) | push | telegram | both | none
-  APP_URL       optional; defaults to https://<owner>.github.io/<repo>/
+  BRAVE_SEARCH_API_KEY   optional: search fallback for blocked/empty job pages
 """
 from __future__ import annotations
 
@@ -90,12 +83,10 @@ AGGREGATOR_RE = re.compile(r"sarkari|freejobalert|jagranjosh|testbook|adda247|ca
                            r"jobriya|recruitmentresult|freshersworld|shiksha|collegedunia|examstocks", re.I)
 SKIP_HOST_RE = re.compile(r"google\.|youtube\.|facebook\.|twitter\.|x\.com|instagram\.|linkedin\.|telegram\.|"
                           r"whatsapp\.|wikipedia\.", re.I)
-MAX_TELEGRAM_PER_RUN = 8
 SEEN_RETENTION_DAYS = 45          # news/LinkedIn items never resurface after this
 FEED_MAX_JOBS = 300
 FEED_MAX_AGE_DAYS = 45            # for jobs without a deadline
 FEED_EXPIRED_GRACE_DAYS = 3
-TELEGRAM_MAX_LEN = 4096
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0 Safari/537.36 personal-job-radar/2.0")
 
@@ -369,7 +360,7 @@ LIST_KEYS = {"role_keywords", "tech_keywords", "my_branch_aliases", "other_disci
              "private_role_keywords", "priority_keywords"}
 INT_KEYS = {"max_experience_years": (0, 30), "max_post_age_days": (1, 120), "min_score": (0, 20)}
 BOOL_MAP_KEYS = {"sources_enabled", "sectors_enabled"}
-BOOL_KEYS = {"notify_low_priority"}
+BOOL_KEYS: set[str] = set()
 
 
 def load_config() -> dict:
@@ -1154,8 +1145,7 @@ def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) 
         keep = [j for j in keep if j.get("id") not in dups]
     keep.sort(key=lambda j: j.get("first_seen", ""), reverse=True)
     public_cfg = {k: cfg.get(k) for k in sorted(LIST_KEYS | set(INT_KEYS) | BOOL_MAP_KEYS | BOOL_KEYS) if k in cfg}
-    return {"version": 2, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "push_public_key": os.environ.get("VAPID_PUBLIC_KEY", ""), "sources": status,
+    return {"version": 2, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "sources": status,
             "config": public_cfg, "jobs": keep[:FEED_MAX_JOBS]}
 
 
@@ -1166,132 +1156,7 @@ def write_json(path: Path, data: dict) -> None:
     tmp.replace(path)   # atomic: the app never reads a half-written feed
 
 
-# --------------------------------------------------------------------------- notifications
-def app_url() -> str:
-    if url := os.environ.get("APP_URL", "").strip():
-        return url.rstrip("/") + "/"
-    repo = os.environ.get("GITHUB_REPOSITORY", "")
-    if "/" in repo:
-        owner, name = repo.split("/", 1)
-        host = f"https://{owner.lower()}.github.io/"
-        return host if name.lower() == f"{owner.lower()}.github.io" else f"{host}{name}/"
-    return ""
-
-
-def push_subscriptions() -> list[dict]:
-    """Parse the WEB_PUSH_SUBSCRIPTIONS secret. Accepts what people actually paste: one JSON object (the app's
-    "Copy subscription"), a JSON array, or several objects one per line (phone + laptop). Stray backticks or
-    quotes from a chat paste are tolerated. Invalid entries are reported and skipped."""
-    raw = os.environ.get("WEB_PUSH_SUBSCRIPTIONS", "").strip().strip("`'").strip()
-    if not raw:
-        return []
-    items: list = []
-    try:
-        data = json.loads(raw)
-        items = data if isinstance(data, list) else [data]
-    except json.JSONDecodeError:
-        for n, line in enumerate(raw.splitlines(), 1):
-            line = line.strip().rstrip(",")
-            if not line:
-                continue
-            try:
-                items.append(json.loads(line))
-            except json.JSONDecodeError:
-                log.error("WEB_PUSH_SUBSCRIPTIONS line %d is not valid JSON - copy it again from the app", n)
-    subs, seen = [], set()
-    for s in items:
-        keys = s.get("keys") if isinstance(s, dict) else None
-        if (isinstance(s, dict) and str(s.get("endpoint", "")).startswith("https://") and isinstance(keys, dict)
-                and keys.get("p256dh") and keys.get("auth") and s["endpoint"] not in seen):
-            seen.add(s["endpoint"])
-            subs.append({"endpoint": s["endpoint"], "keys": {"p256dh": keys["p256dh"], "auth": keys["auth"]}})
-    if items and not subs:
-        log.error("WEB_PUSH_SUBSCRIPTIONS has no usable subscription (needs endpoint + keys.p256dh + keys.auth). "
-                  "In the app: Settings > Notifications > Enable on this phone > Copy subscription.")
-    return subs
-
-
-def vapid_subject() -> str:
-    """VAPID 'sub' claim. py-vapid accepts mailto:… or a bare https origin only, so
-    'https://luck-shya.github.io/jobradar/' (the value in the secret) is trimmed to 'https://luck-shya.github.io'.
-    Without this every push failed with "Missing 'sub' from claims"."""
-    s = os.environ.get("VAPID_SUBJECT", "").strip()
-    if s.lower().startswith("https://"):
-        s = f"https://{urlsplit(s).netloc}"
-    return s or "mailto:jobradar@example.com"
-
-
-def send_push(payload: dict) -> dict:
-    """Send one payload to every subscription. Returns counts for the run summary; never raises."""
-    res = {"configured": False, "devices": 0, "sent": 0, "expired": 0, "failed": 0, "problem": ""}
-    priv, subs = os.environ.get("VAPID_PRIVATE_KEY", "").strip(), push_subscriptions()
-    res["devices"] = len(subs)
-    if not priv:
-        res["problem"] = "VAPID_PRIVATE_KEY secret missing"
-    elif not subs:
-        res["problem"] = "WEB_PUSH_SUBSCRIPTIONS secret missing or invalid"
-    if res["problem"]:
-        log.info("Web Push skipped: %s", res["problem"])
-        return res
-    try:
-        from pywebpush import WebPushException, webpush
-    except ImportError:
-        res["problem"] = "pywebpush not installed"
-        log.error(res["problem"])
-        return res
-    res["configured"] = True
-    subject = vapid_subject()
-    for sub in subs:
-        try:
-            webpush(subscription_info=sub, data=json.dumps(payload), vapid_private_key=priv,
-                    vapid_claims={"sub": subject},   # fresh dict each call: pywebpush mutates it
-                    ttl=12 * 3600, timeout=HTTP_TIMEOUT)
-            res["sent"] += 1
-        except WebPushException as exc:
-            code = getattr(exc.response, "status_code", None)
-            if code in (404, 410):
-                res["expired"] += 1
-                res["problem"] = "a subscription expired: re-enable notifications in the app and update the secret"
-                log.error("Push subscription expired (HTTP %s). In the app: Settings > Notifications > "
-                          "Enable, then update the WEB_PUSH_SUBSCRIPTIONS secret.", code)
-            elif code in (401, 403):
-                res["failed"] += 1
-                res["problem"] = "push service rejected the VAPID key (subscription made with a different public key?)"
-                log.error("Web Push HTTP %s: VAPID key mismatch. Re-enable notifications in the app so it subscribes "
-                          "with the current VAPID_PUBLIC_KEY, then update WEB_PUSH_SUBSCRIPTIONS.", code)
-            else:
-                res["failed"] += 1
-                log.error("Web Push failed (HTTP %s): %s", code, str(exc)[:200])
-        except Exception as exc:
-            res["failed"] += 1
-            log.error("Web Push error: %s", short_err(exc))
-    return res
-
-
-def tg_send(http: requests.Session, text: str) -> bool:
-    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    if not token or not chat:
-        return False
-    payload = {"chat_id": chat, "text": text[:TELEGRAM_MAX_LEN], "parse_mode": "HTML",
-               "disable_web_page_preview": True}
-    for attempt in range(1, 4):
-        try:
-            resp = http.post(f"https://api.telegram.org/bot{token}/sendMessage", json=payload, timeout=HTTP_TIMEOUT)
-            body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        except requests.RequestException as exc:
-            log.warning("Telegram network error (try %d): %s", attempt, str(exc).replace(token, "***"))
-            time.sleep(3 * attempt)
-            continue
-        if resp.ok and body.get("ok"):
-            return True
-        if resp.status_code == 429:
-            time.sleep(int(body.get("parameters", {}).get("retry_after", 5)) + 1)
-            continue
-        log.error("Telegram error %s: %s", resp.status_code, body.get("description", resp.text[:200]))
-        return False
-    return False
-
-
+# --------------------------------------------------------------------------- formatting
 def fmt_deadline(iso: str) -> str:
     if not iso:
         return "Not found - check notice"
@@ -1300,83 +1165,16 @@ def fmt_deadline(iso: str) -> str:
     return f"{d:%d %b %Y} ({'today!' if left == 0 else f'{left} days left'})"
 
 
-def telegram_text(job: Job) -> str:
-    e = html.escape
-    tag = "GOVT" if job.sector == "Govt" else "PRIVATE"
-    label = "News article (official link inside)" if "news.google.com" in job.url else "Apply / official notice"
-    lines = [f"<b>[{tag}]</b> {e(job.org or 'Unknown')}", f"<b>{e(job.title[:350])}</b>", "",
-             f"Degree: {e(job.degree_info)}", f"Deadline: {e(fmt_deadline(job.deadline))}"]
-    if job.location:
-        lines.append(f"Location: {e(job.location)}")
-    if job.notes:
-        lines.append(f"Note: {e(job.notes)}")
-    lines += [f'<a href="{e(job.url, quote=True)}">{label}</a>', f"<i>{e(job.source)}</i>"]
-    return "\n".join(lines)
-
-
-def notify(jobs: list[Job], http: requests.Session, priority_only: bool = True) -> dict:
-    """One digest push per run for the given matches (★ high priority unless notify_low_priority is on),
-    Telegram as fallback. Returns a status dict for the run summary; never raises."""
-    mode = os.environ.get("NOTIFY_MODE", "auto").strip().lower() or "auto"
-    status = {"mode": mode, "matches": len(jobs), "push": None, "telegram": 0}
-    if not jobs or mode == "none":
-        return status
-    n = len(jobs)
-    star = "★ " if priority_only else ""
-    ordered = sorted(jobs, key=lambda j: -j.score)
-    body = " | ".join(f"{j.org.split(' - ')[0]}: {j.title[:55]}" for j in ordered[:3])
-    body += f" (+{n - 3} more)" if n > 3 else ""
-    payload = {"title": f"{star}{n} new {'priority ' if priority_only else ''}job match{'es' if n > 1 else ''}",
-               "body": body[:240], "url": "./?tab=jobs&new=1", "tag": "job-digest"}
-
-    if mode in ("auto", "push", "both"):
-        status["push"] = send_push(payload)
-    pushed = bool(status["push"] and status["push"]["sent"])
-    if mode in ("telegram", "both") or (mode == "auto" and not pushed):
-        sent = 0
-        for job in ordered[:MAX_TELEGRAM_PER_RUN]:
-            if not tg_send(http, telegram_text(job)):
-                break
-            sent += 1
-            time.sleep(1.1)
-        if sent and n > sent and (url := app_url()):
-            tg_send(http, f'+{n - sent} more matches - <a href="{html.escape(url)}">open JobRadar</a>')
-        status["telegram"] = sent
-        if sent:
-            log.info("Telegram: %d messages sent", sent)
-    if not pushed and mode == "push":
-        log.warning("Push not delivered and NOTIFY_MODE=push - matches are only in the app feed this run")
-    return status
-
-
-def notify_line(st: dict | None, seeded: bool) -> str:
-    if seeded:
-        return "Notifications: none (seed run)"
-    if not st:
-        return "Notifications: none (--no-notify)"
-    if not st["matches"]:
-        return "Notifications: no new ★ priority matches this run"
-    p = st.get("push")
-    if p is None:
-        push = f"push off (NOTIFY_MODE={st['mode']})"
-    elif p["sent"]:
-        push = f"push sent to {p['sent']}/{p['devices']} device(s)" + (f" · ⚠ {p['problem']}" if p["problem"] else "")
-    else:
-        push = f"push **not sent**: {p['problem'] or 'all devices failed'}"
-    return f"Notifications: {st['matches']} ★ match(es) · {push} · Telegram {st['telegram']} message(s)"
-
-
 # --------------------------------------------------------------------------- run
-def step_summary(status: list[dict], jobs: list[Job], seeded: bool, deep: dict | None = None,
-                 notified: dict | None = None) -> None:
+def step_summary(status: list[dict], jobs: list[Job], seeded: bool, deep: dict | None = None) -> None:
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
         return
     deep = deep or {}
     deep_line = (f"Deep fetch: **{deep.get('ok', 0)}** new jobs with full text ({deep.get('via', {})}), "
                  f"{deep.get('failed', 0)} failed · backfill {deep.get('backfill_ok', 0)} ok / {deep.get('backfill_failed', 0)} failed")
-    lines = ["## JobRadar run", "", f"Seed run (no alerts): **{seeded}**", "", deep_line, "",
-             f"Search fallback: {deep.get('search_status', 'not used')}", "", notify_line(notified, seeded), "",
+    lines = ["## JobRadar run", "", f"Seed run: **{seeded}**", "", deep_line, "",
+             f"Search fallback: {deep.get('search_status', 'not used')}", "",
              "| Source | OK | Items | New | Matched | Error |", "|---|---|---|---|---|---|"]
     for s in status:
         ok = "off" if not s["enabled"] else ("yes" if s["ok"] else "**no**")
@@ -1487,16 +1285,9 @@ def run(args: argparse.Namespace) -> int:
     write_json(FEED_PATH, feed)
     write_json(JD_PATH, jd_map)
     save_state(state)
-    notified = None
     if seed:
-        log.info("Seeded. Feed has %d jobs; notifications start next run.", len(feed["jobs"]))
-    elif not args.no_notify:
-        priority_only = not cfg.get("notify_low_priority")
-        alert = [j for j in new_matches if not priority_only
-                 or job_priority(j.sector, j.title, j.org, j.description, cfg) == "high"]
-        log.info("Notifying %d of %d new matches (low priority stays in the feed only)", len(alert), len(new_matches))
-        notified = notify(alert, http, priority_only)
-    step_summary(status, new_matches, seed, deep, notified)
+        log.info("Seeded. Feed has %d jobs.", len(feed["jobs"]))
+    step_summary(status, new_matches, seed, deep)
     log.info("Done: %d new matches, feed %d jobs, %d/%d sources OK.", len(new_matches), len(feed["jobs"]),
              sum(bool(s["ok"]) for s in enabled), len(enabled))
     if all_failed:
@@ -1505,46 +1296,11 @@ def run(args: argparse.Namespace) -> int:
     return 0
 
 
-# --------------------------------------------------------------------------- helper commands
-def gen_vapid() -> None:
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-
-    key = ec.generate_private_key(ec.SECP256R1())
-    b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()  # noqa: E731
-    priv = b64u(key.private_numbers().private_value.to_bytes(32, "big"))
-    pub = b64u(key.public_key().public_bytes(serialization.Encoding.X962,
-                                             serialization.PublicFormat.UncompressedPoint))
-    print("Add these as GitHub repository secrets (Settings > Secrets and variables > Actions):\n")
-    print(f"VAPID_PUBLIC_KEY={pub}")
-    print(f"VAPID_PRIVATE_KEY={priv}")
-    print("VAPID_SUBJECT=mailto:you@example.com")
-    print("\nThe public key is not secret; the app reads it from the feed automatically.")
-
-
-def test_notify() -> int:
-    """Run from Actions (workflow input 'test_notify') right after adding WEB_PUSH_SUBSCRIPTIONS."""
-    http = make_session()
-    p = send_push({"title": "★ JobRadar test", "body": "Push works. ★ priority matches will arrive like this.",
-                   "url": "./?tab=jobs", "tag": "test"})
-    tg = tg_send(http, "<b>JobRadar</b> test - Telegram is working.")
-    push_txt = (f"sent to {p['sent']}/{p['devices']} device(s)" if p["sent"] else f"NOT sent ({p['problem'] or 'all devices failed'})")
-    msg = f"Web Push: {push_txt} | Telegram: {'sent' if tg else 'not configured / not sent'}"
-    print(msg)
-    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(f"## Notification test\n\n{msg}\n\n")
-    return 0 if (p["sent"] or tg) else 1
-
-
 def main() -> int:
     p = argparse.ArgumentParser(description="JobRadar cloud scraper")
     p.add_argument("--dry-run", action="store_true", help="scrape and print; write nothing; no alerts")
-    p.add_argument("--seed", action="store_true", help="store listings without notifying")
-    p.add_argument("--no-auto-seed", action="store_true", help="notify even when no state exists")
-    p.add_argument("--no-notify", action="store_true", help="update feed/state but send nothing")
-    p.add_argument("--gen-vapid", action="store_true", help="print a new VAPID key pair")
-    p.add_argument("--test-notify", action="store_true", help="send a test push / Telegram message")
+    p.add_argument("--seed", action="store_true", help="store all listings (first run)")
+    p.add_argument("--no-auto-seed", action="store_true", help="treat a run with no saved state as a normal run")
     p.add_argument("-v", "--verbose", action="store_true", help="log every skip reason")
     args = p.parse_args()
 
@@ -1557,11 +1313,6 @@ def main() -> int:
                         format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("urllib3").setLevel(logging.WARNING)
 
-    if args.gen_vapid:
-        gen_vapid()
-        return 0
-    if args.test_notify:
-        return test_notify()
     try:
         return run(args)
     except KeyboardInterrupt:

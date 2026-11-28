@@ -8,8 +8,7 @@
     "isro": true, "news_drdo": true, "news_nic": true, "news_upsc": true, "news_ssc": true,
     "news_bank_it": true, "news_state_psc": true, "news_psu_get": true, "news_defence": true, "linkedin": true
   },
-  "_priority": "Private: SDE roles only. Govt: defence organisations are high priority; other govt jobs stay in the feed as low priority (no push alerts).",
-  "notify_low_priority": false,
+  "_priority": "Private: SDE roles only. Govt: defence organisations are high priority; other govt jobs are listed as low priority.",
   "linkedin_keywords": [
     "SDE 1", "Software Engineer fresher", "Junior Software Engineer",
     "Associate Software Engineer", "Software Development Engineer", "Backend Developer fresher"
