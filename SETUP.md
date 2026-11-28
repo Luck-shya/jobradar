@@ -127,6 +127,27 @@ deadline, eligibility or vacancy count, it looks the notice up with **Brave Sear
 **Notifications:** removed in 2.2.1. The app is the only place jobs appear. You can delete the secrets
 `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `WEB_PUSH_SUBSCRIPTIONS`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
 
+## 10. v2.3: cleaner feed, resume → vault, defence officer entries
+
+**Feed:** filter pills are *All · Private SDE · Govt Tech · Defence Officers · Saved · Applied*. Hidden jobs are behind
+"Show hidden (n)" at the end of the list. Search is the magnifier icon in the header. Each card shows compact chips
+(`SDE • Remote`, `Govt • High Fit`, `Defence • Officer entry`, `Deadline: 12 Dec · 5d`, `B.Tech ✓`, `GATE`, `Age 20–26`).
+`Deadline: ?` means no last date was found, **not** that applications are open. Copy link / Hide / Notice are under **⋯**.
+
+**Defence Officers tab:** AFCAT (incl. NCC/GATE entries), CDS, TGC, SSC Tech, Territorial Army, INET / SSC Executive,
+Naval Architect, Coast Guard Assistant Commandant and UPSC CAPF AC. Keywords: Settings → Filters → *Defence officer entries*.
+Non-graduate entries (Agniveer, Navik, Yantrik, Airmen, NDA, 10+2 entries) are excluded. DRDO, ADA, DGQA, MES and the
+DPSUs (BEL, HAL, BDL, BEML, Mazagon Dock…) are civilian jobs, so they appear under **Govt Tech** as `Govt • High Fit`.
+
+**Resume → Vault:** after a PDF upload (or Resume tab → **Extract details → Vault**) you get a review list: name, email,
+phone, LinkedIn/GitHub, city, degree, branch, college/university, years, CGPA, Class 10/12 marks and board, skills,
+certifications, current role and total experience. Empty or sample vault values are ticked; values you already filled are
+not. Tap **Sync N fields to Vault**. With a passphrase set the vault is saved AES-256-GCM encrypted; without one it is
+stored in plain text, and the app says so.
+
+**Rate limits:** the scraper waits 3–7 s (random) between sources, retries HTTP 429 with exponential backoff (honours
+`Retry-After`, max 3 retries), and the ISRO page falls back to a Google News query when it is rate-limited or blocked.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
