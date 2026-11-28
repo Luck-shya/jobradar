@@ -79,6 +79,22 @@
   <div id="sheet-body" class="mx-auto max-w-2xl space-y-4 px-4 py-4 pb-24"></div>
 </div>
 
+<!-- ======================= Guide / prep panel (full-screen) ======================= -->
+<div id="panel-sheet" hidden class="fixed inset-0 z-40 overflow-y-auto bg-slate-50 dark:bg-slate-950" role="dialog" aria-modal="true" aria-labelledby="panel-title">
+  <div class="safe-top sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+    <div class="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
+      <button id="panel-close" aria-label="Close" class="rounded-lg p-2 active:bg-slate-100 dark:active:bg-slate-800">
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="min-w-0 flex-1">
+        <p id="panel-kicker" class="truncate text-xs font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300"></p>
+        <h2 id="panel-title" class="truncate text-sm font-semibold"></h2>
+      </div>
+    </div>
+  </div>
+  <div id="panel-body" class="mx-auto max-w-2xl space-y-4 px-4 py-4 pb-24"></div>
+</div>
+
 <!-- ======================= Resume import review (full-screen) ======================= -->
 <div id="import-sheet" hidden class="fixed inset-0 z-40 overflow-y-auto bg-slate-50 dark:bg-slate-950" role="dialog" aria-modal="true" aria-labelledby="import-title">
   <div class="safe-top sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
@@ -131,7 +147,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.3.8';
+const APP_VERSION = '2.4.0';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -260,6 +276,8 @@ let jobStatus = store.get(K.status, {});           // id -> {saved, applied, hid
 let feed = null, feedError = '', feedFromCache = false, loading = false;
 let prevSeen = store.get(K.lastSeen, '');
 let chip = 'all', query = '';
+let fitStamp = 0, jdLoading = false;               // fitStamp changes whenever the vault (resume, prefs) changes
+const fitCache = new Map();
 let currentTab = 'jobs';
 
 const saveSettings = () => store.set(K.settings, settings);
@@ -341,6 +359,8 @@ function visibleJobs(which = chip) {
   const srcOn = cfg('sources_enabled') || {}, secOn = cfg('sectors_enabled') || {};
   const today = todayISO();
   const q = query.toLowerCase();
+  const days = +(vault?.prefs?.days || 0);
+  const searchCutoff = days ? new Date(Date.now() - days * 864e5).toISOString() : '';
   const list = feed.jobs.filter(j => {
     const st = jobStatus[j.id] || {};
     const roles = j.sector === 'Private' ? (cfg('private_role_keywords') || cfg('role_keywords')) : [...cfg('role_keywords'), ...officer];
@@ -354,6 +374,7 @@ function visibleJobs(which = chip) {
     if (which === 'defence' && cat !== 'defence_officer') return false;
     if (q && !(j.title + ' ' + j.org + ' ' + companyName(j)).toLowerCase().includes(q)) return false;
     if (which === 'saved' || which === 'applied') return true;     // never hide your own picks
+    if (searchCutoff && String(j.first_seen) < searchCutoff) return false;   // Preferences: active search window
     if (secOn[j.sector] === false || srcOn[j.source_id] === false) return false;
     if (settings.hideExpired && j.deadline && j.deadline < today) return false;
     const t = normQuotes(j.title).toLowerCase();
@@ -367,8 +388,82 @@ function visibleJobs(which = chip) {
     if (others.length && !kwHit(t, cfg('my_branch_aliases'))) return false;   // e.g. "Scientist B (Horticulture)"
     return true;
   });
+  if (which === 'fit') {
+    if (!vault) return [];
+    return list.map(j => [j, fitFor(j).score]).filter(([, sc]) => sc >= 70).sort((x, y) => y[1] - x[1]).map(([j]) => j);
+  }
   // high priority (SDE roles, defence govt) first, newest first within each group
   return list.sort((x, y) => (isHigh(y) - isHigh(x)) || String(y.first_seen).localeCompare(String(x.first_seen)));
+}
+
+/* ---------- candidate fit (0-100), computed ON THE PHONE ----------
+   The resume and preferences live in the encrypted vault and never reach the scraper, so the score cannot be
+   computed on the backend without publishing them. Weights: skills in the JD 45, eligibility 30, preferences 25;
+   with no JD text the skills part is left out (not counted as zero) and the card says so. */
+const splitList = v => String(v || '').split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+let factsMemo = { stamp: -1, f: null };
+function fitFor(j) {
+  if (!vault) return null;
+  const key = `${j.id}|${fitStamp}|${jdCache ? 1 : 0}`;
+  if (fitCache.has(key)) return fitCache.get(key);
+  if (factsMemo.stamp !== fitStamp) factsMemo = { stamp: fitStamp, f: profileFacts() };
+  const f = factsMemo.f, prefs = vault.prefs || defaultPrefs();
+  const jdText = (jdCache && jdCache[j.id]) || '';
+  const text = jdText || [j.title, j.snippet || j.summary || '', j.details?.qualification || ''].join('\n');
+  const a = analyzeJob(text, f);
+  const parts = [];
+  const skill = a.jdSkills.size ? a.matched.length / a.jdSkills.size : null;
+  if (skill != null) parts.push([45, skill]);
+  const gaps = a.checks.filter(c => c.status === 'gap'), warns = a.checks.filter(c => c.status === 'warn');
+  const oks = a.checks.filter(c => c.status === 'ok');
+  parts.push([30, gaps.length ? 0.15 : warns.length ? 0.65 : oks.length ? 1 : 0.75]);
+  const cat = jobCat(j);
+  const secOn = { private_sde: prefs.sectors?.private, govt_tech: prefs.sectors?.govt, defence_officer: prefs.sectors?.defence }[cat];
+  const pref = [secOn === false ? 0 : 1];
+  const roles = splitList(prefs.roles), title = normQuotes(j.title).toLowerCase();
+  if (roles.length && cat === 'private_sde') pref.push(roles.some(r => kwRe(r).test(title)) ? 1 : 0.5);
+  const locs = splitList(prefs.locations), where = `${j.location || ''} ${j.title}`.toLowerCase();
+  if (locs.length && j.location) {
+    const hit = locs.some(l => where.includes(l.toLowerCase())) || (/remote|work from home|wfh/.test(where) && locs.some(l => /remote/i.test(l)));
+    pref.push(hit ? 1 : 0.4);
+  }
+  const pay = j.details?.pay, minL = parseFloat(prefs.minLpa);
+  let payNote = '';
+  if (minL > 0 && pay) {
+    const top = pay.lpa_max ?? pay.lpa_min;
+    if (pay.basis === 'basic') payNote = 'pay stated as basic only';
+    else if (top != null) { pref.push(top >= minL ? 1 : 0.2); if (top < minL) payNote = `below your ₹${minL} LPA`; }
+  }
+  parts.push([25, pref.reduce((n, x) => n + x, 0) / pref.length]);
+  const w = parts.reduce((n, [wt]) => n + wt, 0);
+  let score = Math.round(100 * parts.reduce((n, [wt, v]) => n + wt * v, 0) / w);
+  if (gaps.some(g => g.label === 'Experience' || g.label === 'Degree')) score = Math.min(score, 40);
+  if (skill == null) score = Math.min(score, 85);    // no skills to compare: never claim a near-perfect fit
+  const out = { score, matched: a.matched, missing: a.missing, gaps: gaps.map(g => g.label), skillKnown: skill != null,
+    hasJD: !!jdText, sectorOff: secOn === false, payNote };
+  fitCache.set(key, out);
+  return out;
+}
+function fitLine(j) {
+  if (!vault) return vaultEncrypted() ? '<p class="mt-1.5 text-[11px] text-slate-400">🔒 Unlock the vault to see your fit</p>' : '';
+  const ft = fitFor(j);
+  const tone = ft.score >= 75 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+    : ft.score >= 50 ? 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300';
+  const bits = [
+    ft.matched.length ? `<span class="text-emerald-700 dark:text-emerald-400">Matched: ${esc(ft.matched.slice(0, 3).join(', '))}</span>` : '',
+    ft.missing.length ? `<span class="text-amber-700 dark:text-amber-400">Missing: ${esc(ft.missing.slice(0, 2).join(', '))}</span>` : '',
+    ft.gaps.length ? `<span class="text-red-700 dark:text-red-400">Check: ${esc(ft.gaps.join(', '))}</span>` : '',
+    !ft.hasJD && !ft.skillKnown ? '<span class="text-slate-400">no job description yet</span>' : '',
+    ft.hasJD && !ft.skillKnown ? '<span class="text-slate-400">no skills listed; eligibility and preferences only</span>' : '',
+    ft.sectorOff ? '<span class="text-slate-400">sector not in your preferences</span>' : '',
+    ft.payNote ? `<span class="text-slate-400">${esc(ft.payNote)}</span>` : '',
+  ].filter(Boolean).join(' • ');
+  return `<p class="mt-1.5 text-[11px] leading-snug"><span class="rounded-md px-1.5 py-0.5 font-semibold ${tone}">${ft.score}% Fit</span>${bits ? ' • ' + bits : ''}</p>`;
+}
+function ensureJDForFit() {
+  if (!vault || !feed || jdCache || jdLoading) return;
+  jdLoading = true;
+  loadJD('').then(() => { jdLoading = false; fitCache.clear(); renderJobs(); });
 }
 
 /* ---------- compact card chips ---------- */
@@ -427,6 +522,7 @@ const ICON = {
   tailor: '<svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   save: f => `<svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="${f ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
   applied: f => `<svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${f ? 2.6 : 2}" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>`,
+  prep: '<span class="text-[17px] leading-none" aria-hidden="true">🎯</span>',
   more: '<svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>'
 };
 const iconBtn = (act, id, svg, label, on, onCls) =>
@@ -448,6 +544,7 @@ function jobCard(j) {
     det.vacancies ? pill(`${det.vacancies} posts`) : '',
     /gate/i.test(j.notes || '') ? pill('GATE', 'warn', j.notes) : '',
     ageChip(det.age_limit),
+    det.pay ? pill(det.pay.label, 'mute', det.pay.basis === 'basic' ? 'Basic pay from the notice; gross pay is higher' : 'Pay stated in the listing') : '',
     isNew ? '<span class="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">NEW</span>' : ''
   ].filter(Boolean).join('');
   const meta = [j.source, j.posted ? 'posted ' + j.posted : '', j.is_news && !j.official_url ? 'apply link is in the article' : '']
@@ -457,11 +554,15 @@ function jobCard(j) {
     <p class="truncate text-xs font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">${esc(companyName(j))}</p>
     <h3 class="text-[15px] font-semibold leading-snug">${esc(roleName(j))}</h3>
     <div class="mt-1.5 flex flex-wrap gap-1">${chips}</div>
+    ${fitLine(j)}
     ${snippet ? `<p class="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">${esc(snippet)}</p>` : ''}
     <p class="mt-1 truncate text-[10px] text-slate-400">${esc(meta)}</p>
     <div class="mt-2 flex items-center gap-1.5">
-      <a href="${esc(applyUrl)}" target="_blank" rel="noopener noreferrer" data-act="open" data-id="${esc(j.id)}"
-         class="h-9 flex-1 rounded-lg bg-indigo-600 text-center text-sm font-semibold leading-9 text-white active:bg-indigo-700">${applyLabel} ↗</a>
+      ${j.sector === 'Govt'
+        ? `<button data-act="guide" data-id="${esc(j.id)}" class="h-9 min-w-0 flex-1 truncate rounded-lg bg-indigo-600 px-2 text-sm font-semibold text-white active:bg-indigo-700">Apply · steps</button>`
+        : `<a href="${esc(applyUrl)}" target="_blank" rel="noopener noreferrer" data-act="open" data-id="${esc(j.id)}"
+         class="h-9 min-w-0 flex-1 rounded-lg bg-indigo-600 text-center text-sm font-semibold leading-9 text-white active:bg-indigo-700">${applyLabel} ↗</a>`}
+      ${iconBtn('prep', j.id, ICON.prep, 'Prep strategy', false, '')}
       ${iconBtn('tailor', j.id, ICON.tailor, 'Tailor resume', false, '')}
       ${iconBtn('save', j.id, ICON.save(st.saved), st.saved ? 'Saved' : 'Save', st.saved, 'border-amber-400 bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300')}
       ${iconBtn('applied', j.id, ICON.applied(st.applied), st.applied ? 'Applied' : 'Mark applied', st.applied, 'border-emerald-400 bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300')}
@@ -490,10 +591,12 @@ function renderJobs() {
   }
   if (currentTab === 'jobs') $('#hdr-title').textContent = 'Jobs';
 
-  if (!(chip in CHIP_LABELS) && chip !== 'hidden') chip = 'all';
+  const labels = vault ? { fit: '★ Top fit', ...CHIP_LABELS } : CHIP_LABELS;
+  if (!(chip in labels) && chip !== 'hidden') chip = 'all';
+  ensureJDForFit();
   const counts = {};
-  for (const c of [...Object.keys(CHIP_LABELS), 'hidden']) counts[c] = visibleJobs(c).length;
-  $('#job-chips').innerHTML = Object.entries(CHIP_LABELS).map(([c, label]) => `
+  for (const c of [...Object.keys(labels), 'hidden']) counts[c] = visibleJobs(c).length;
+  $('#job-chips').innerHTML = Object.entries(labels).map(([c, label]) => `
     <button data-chip="${c}" class="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium ${chip === c
       ? 'border-indigo-600 bg-indigo-600 text-white'
       : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}">
@@ -554,7 +657,13 @@ $('#job-list').addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const id = b.dataset.id, act = b.dataset.act;
-  if (act === 'open') return;          // native link
+  if (act === 'open') {                 // native link; say what autofill can do on the other end
+    if (autofill.detected) toast('Autofill: tap the purple JR button on the application page');
+    else if (!sessionTips.autofill) { sessionTips.autofill = true; toast('Tip: one-tap autofill works in desktop Chrome / Firefox with the JobRadar userscript (Vault tab)'); }
+    return;
+  }
+  if (act === 'guide') { const j = feed.jobs.find(x => x.id === id); if (j) openGuide(j); return; }
+  if (act === 'prep') { const j = feed.jobs.find(x => x.id === id); if (j) openPrep(j); return; }
   if (act === 'more') { const m = $(`[data-more="${CSS.escape(id)}"]`); if (m) { m.classList.toggle('hidden'); m.classList.toggle('flex'); } return; }
   if (act === 'save') setStatus(id, 'saved');
   if (act === 'applied') setStatus(id, 'applied');
@@ -562,6 +671,234 @@ $('#job-list').addEventListener('click', e => {
   if (act === 'copylink') { const j = feed.jobs.find(x => x.id === id); if (j) copyText(j.url, 'Link copied'); }
   if (act === 'tailor') { const j = feed.jobs.find(x => x.id === id); if (j) openTailor(j); }
 });
+const sessionTips = {};
+
+/* =====================================================================
+   PANEL SHEET: govt application guide + prep strategy
+   ===================================================================== */
+let panelJob = null;
+function openPanel(kicker, title, html) {
+  $('#panel-kicker').textContent = kicker; $('#panel-title').textContent = title;
+  $('#panel-body').innerHTML = html;
+  $('#panel-sheet').hidden = false; $('#panel-sheet').scrollTop = 0;
+  document.body.style.overflow = 'hidden';
+}
+function closePanel() { $('#panel-sheet').hidden = true; document.body.style.overflow = ''; panelJob = null; }
+$('#panel-close').addEventListener('click', closePanel);
+
+const GUIDE_KEY = 'jr.guide.v1';                   // which steps you ticked, per job (no personal data)
+const vv = (sec, label) => { if (!vault) return ''; const v = vaultLookup(sec, label).f?.value || ''; return isPlaceholder(`${sec}|${label}`, v) ? '' : v; };
+function portalHint(j) {
+  const t = `${j.title} ${j.org}`.toLowerCase();
+  if (/afcat|air force|\biaf\b|ncc special/.test(t)) return 'IAF officer entries apply on the AFCAT portal (afcat.cdac.in).';
+  if (/\bcds\b|combined defen|capf|upsc/.test(t)) return 'UPSC exams apply on upsconline.gov.in, starting with your One-Time Registration (OTR).';
+  if (/territorial army/.test(t)) return 'Territorial Army officer entries apply on territorialarmy.in.';
+  if (/\btgc\b|ssc tech|indian army|technical graduate/.test(t)) return 'Army technical entries apply on joinindianarmy.nic.in (Officer Entry login).';
+  if (/navy|\binet\b|naval/.test(t)) return 'Navy officer entries apply on joinindiannavy.gov.in.';
+  if (/coast guard/.test(t)) return 'Coast Guard Assistant Commandant applies on joinindiancoastguard.cdac.in.';
+  if (/\brac\b|drdo/.test(t)) return 'DRDO Scientist B recruitment runs on rac.gov.in.';
+  if (/isro|icrb/.test(t)) return 'ISRO (ICRB) applications are on isro.gov.in under Careers.';
+  return 'Use the "Apply online" link printed in the official notice.';
+}
+function guideHTML(j) {
+  const text = `${j.title} ${j.summary || ''} ${(jdCache && jdCache[j.id]) || ''}`;
+  const ticked = new Set((store.get(GUIDE_KEY, {})[j.id]) || []);
+  const st = jobStatus[j.id] || {};
+  const chip = (sec, label, show = label) => {
+    const v = vv(sec, label);
+    return `<button data-gcopy="${esc(sec)}|${esc(label)}" class="max-w-full truncate rounded-lg border px-2 py-1 text-left text-xs ${v ? 'border-indigo-200 text-slate-700 active:bg-indigo-50 dark:border-indigo-900 dark:text-slate-200' : 'border-dashed border-slate-300 text-slate-400 dark:border-slate-700'}">${esc(show)}: <b>${v ? esc(v.length > 34 ? v.slice(0, 34) + '…' : v) : 'empty in vault'}</b></button>`;
+  };
+  const chips = list => vault ? `<div class="mt-2 flex flex-wrap gap-1.5">${list.join('')}</div>` : '<p class="mt-2 text-xs text-slate-500">🔒 Unlock the vault (Vault tab) to copy your details from here.</p>';
+  const isGate = /\bgate\b/i.test(text), isAfcat = /afcat/i.test(text), isNcc = /\bncc\b/i.test(text);
+  const notGeneral = vault && vv('Personal', 'Category') && !/^general$/i.test(vv('Personal', 'Category'));
+  const checks = vault && jdCache?.[j.id] ? eligibilityChecks(jdCache[j.id], profileFacts()) : [];
+  const STATUS = { ok: '✓', gap: '✗', warn: '!', info: '·' };
+  const steps = [
+    ['Check you are eligible', `<p>Confirm degree, branch, age limit, physical/medical standards (officer entries) and the last date in the official notice.</p>
+      ${checks.length ? `<ul class="mt-2 space-y-1 text-xs">${checks.map(c => `<li><b>${STATUS[c.status]} ${esc(c.label)}:</b> ${esc(c.detail)}</li>`).join('')}</ul>` : '<p class="mt-1 text-xs text-slate-500">No notice text saved for this job, so nothing was checked automatically.</p>'}`],
+    ['Register or log in', `<p>${esc(portalHint(j))} Portals change between cycles; the notice's link wins.</p>${chips([chip('Personal', 'Email'), chip('Personal', 'Phone')])}
+      <p class="mt-2 text-xs text-slate-500">Write the registration ID into Vault → Manual fields so it can be copied next time.</p>`],
+    ['Personal details', chips([chip('Personal', 'Full name'), chip('Personal', "Father's name"), chip('Personal', "Mother's name"), chip('Personal', 'Date of birth'),
+      chip('Personal', 'Gender'), chip('Personal', 'Category'), chip('Personal', 'Nationality'), chip('Personal', 'Permanent address'), chip('Personal', 'PIN code')])],
+    ['Education', chips([chip('Class 10', 'Board', '10th board'), chip('Class 10', 'Percentage', '10th %'), chip('Class 10', 'Year', '10th year'),
+      chip('Class 12', 'Board', '12th board'), chip('Class 12', 'Percentage', '12th %'), chip('Class 12', 'Year', '12th year'),
+      chip('B.Tech', 'University'), chip('B.Tech', 'College'), chip('B.Tech', 'Branch'), chip('B.Tech', 'CGPA'), chip('B.Tech', 'Percentage equivalent', '% equivalent'),
+      chip('B.Tech', 'Passing year'), chip('B.Tech', 'University roll no.', 'Univ. roll no.')])],
+    ...(isGate || isAfcat ? [['Exam details', chips([
+      ...(isGate ? [chip('GATE', 'Registration no.', 'GATE reg. no.'), chip('GATE', 'Year / paper', 'GATE year/paper'), chip('GATE', 'Score', 'GATE score'), chip('GATE', 'Valid till', 'Valid till')] : []),
+      ...(isAfcat ? [chip('Defence exams', 'AFCAT roll no.')] : [])])]] : []),
+    ['Upload documents', `<ul class="list-disc space-y-0.5 pl-5 text-sm">
+      <li>Recent passport-size photograph</li><li>Signature</li><li>Class 10 certificate (date-of-birth proof)</li>
+      <li>Degree / provisional certificate, or final-semester marksheet if results are pending</li>
+      ${notGeneral ? `<li>Category certificate (${esc(vv('Personal', 'Category'))}) in the format the notice asks for</li>` : '<li>Category / EWS / PwBD certificate, only if you claim it</li>'}
+      ${isGate ? '<li>GATE scorecard</li>' : ''}${isNcc ? "<li>NCC 'C' certificate (NCC entries)</li>" : ''}
+      <li>No-objection certificate, only if you already work in government service</li></ul>
+      <p class="mt-1 text-xs text-slate-500">This is the usual set, not this notice's list. File size, format and which documents are compulsory differ per notice: check it before resizing.</p>`],
+    ['Pay the fee', '<p>Pay online if a fee applies. Many notices exempt SC/ST, women and PwBD candidates; confirm the exemptions in the notice. Keep the transaction ID.</p>'],
+    ['Submit and save proof', `<p>Preview every field against your vault, submit, then download the application PDF or acknowledgement.</p>
+      <button data-gaction="applied" class="mt-2 rounded-xl border px-3 py-2 text-sm font-semibold ${st.applied ? 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' : 'border-slate-200 dark:border-slate-700'}">${st.applied ? 'Marked applied ✓' : 'Mark as applied'}</button>`],
+  ];
+  const done = steps.filter((_, i) => ticked.has(i)).length;
+  const portal = j.official_url || j.url;
+  return `
+    <section class="rounded-2xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex flex-wrap gap-1">${deadlineChip(j.deadline)}${catChip(j)}</div>
+      <p class="mt-2 text-xs text-slate-500">${autofill.detected
+        ? 'The autofill userscript is active in this browser: on the portal, tap the purple JR button to fill what it recognises, then use these steps for the rest.'
+        : 'Govt portals use multi-page forms the autofill script cannot always read. Tap any value below to copy it, then paste it into the form. For one-tap filling, use desktop Chrome or Firefox with the JobRadar userscript (Vault tab).'}</p>
+      <a href="${esc(portal)}" target="_blank" rel="noopener noreferrer" class="mt-3 block rounded-xl bg-indigo-600 py-2.5 text-center text-sm font-semibold text-white">Open ${j.official_url ? 'official notice / portal' : 'listing'} ↗</a>
+    </section>
+    <p class="px-1 text-xs font-medium text-slate-500">${done} of ${steps.length} steps done</p>
+    <ol class="space-y-3">${steps.map(([title, body], i) => `
+      <li class="rounded-2xl border bg-white p-4 dark:bg-slate-900 ${ticked.has(i) ? 'border-emerald-300 dark:border-emerald-900' : 'border-slate-200 dark:border-slate-800'}">
+        <label class="flex items-start gap-3"><input type="checkbox" data-gstep="${i}" ${ticked.has(i) ? 'checked' : ''} class="mt-0.5 h-5 w-5 shrink-0 accent-emerald-600">
+          <span class="font-semibold ${ticked.has(i) ? 'text-slate-400 line-through' : ''}">${i + 1}. ${esc(title)}</span></label>
+        <div class="mt-2 pl-8 text-sm text-slate-700 dark:text-slate-300">${body}</div>
+      </li>`).join('')}</ol>`;
+}
+function openGuide(j) {
+  panelJob = j;
+  openPanel(`Apply · ${companyName(j)}`, roleName(j), guideHTML(j));
+  if (!jdCache) loadJD(j.id).then(() => { if (panelJob === j && !$('#panel-sheet').hidden) $('#panel-body').innerHTML = guideHTML(j); });
+}
+
+/* --- prep: topics + 5 practice questions picked from a fixed bank by the JD's skills; sector strategy --- */
+const QBANK = {
+  'Java': ['How does HashMap work internally, and what changed for collisions in Java 8?', 'Explain the difference between checked and unchecked exceptions, with one example of each.'],
+  'Python': ['What is the GIL and how does it affect multithreaded Python code?', 'Explain list vs tuple vs set, and when you would use a generator.'],
+  'C++': ['Explain RAII and how smart pointers (unique_ptr, shared_ptr) implement it.', 'What is the difference between a virtual function and a pure virtual function?'],
+  'JavaScript': ['Explain the event loop: call stack, task queue and microtasks.', 'What is a closure? Show a bug that closures cause inside loops.'],
+  'SQL': ['Write a query for the second-highest salary per department.', 'INNER vs LEFT JOIN vs EXISTS: when does each return different rows?'],
+  'Spring Boot': ['What does @SpringBootApplication combine, and how does auto-configuration decide what to create?', 'How would you handle transactions and rollback in a Spring service?'],
+  'REST APIs': ['Design REST endpoints for a todo app: resources, verbs, status codes.', 'How do you make an API idempotent, and why does it matter for retries?'],
+  'Microservices': ['How do services find each other and survive a failing dependency?', 'Monolith vs microservices: what would make you choose a monolith?'],
+  'Docker': ['Image vs container vs volume: what is each, and what survives a restart?', 'How would you shrink a 1 GB Docker image?'],
+  'Kubernetes': ['Pod vs Deployment vs Service: what does each do?', 'What happens when a pod fails its readiness probe?'],
+  'AWS': ['When would you choose SQS vs SNS?', 'How do you give an EC2 instance access to S3 without storing keys?'],
+  'React': ['What triggers a re-render, and how do memo / useMemo help?', 'Why do list items need stable keys?'],
+  'Node.js': ['Why is Node good for I/O-bound work and poor for CPU-bound work?', 'How do you handle errors in async/await code without crashing the process?'],
+  'MongoDB': ['When would you embed vs reference documents?', 'How does an index change a query plan in MongoDB?'],
+  'Kafka': ['Explain partitions and consumer groups.', 'How does Kafka keep message order, and where is it not guaranteed?'],
+  'Git': ['Merge vs rebase: what does each do to history?', 'How do you undo a commit that is already pushed?'],
+  'Linux': ['How do you find which process is using a port and stop it?', 'Explain file permissions 755 vs 644.'],
+  'Data structures & algorithms': ['Find the first non-repeating character in a string in O(n).', 'Detect a cycle in a linked list and return where it starts.'],
+  'OOP': ['Explain the four pillars of OOP with one real example.', 'Composition vs inheritance: when is inheritance the wrong choice?'],
+  'DBMS': ['Explain normalisation up to 3NF with an example.', 'What are ACID properties, and which isolation level prevents phantom reads?'],
+  'Operating systems': ['Process vs thread: what do they share?', 'What are the four conditions for deadlock, and how do you prevent one?'],
+  'Networking': ['What happens when you type a URL into a browser?', 'TCP vs UDP: give one use case for each.'],
+  'System design': ['Design a URL shortener: API, storage and how to scale reads.', 'How would you add caching to a read-heavy service, and how do you invalidate it?'],
+  'Machine learning': ['Bias vs variance: how do you tell which one you have?', 'Why use a validation set as well as a test set?'],
+  'Selenium': ['Implicit vs explicit waits: why are explicit waits preferred?', 'How do you design a page-object model?'],
+  'Test automation': ['What would you automate first in a new project, and what would you leave manual?', 'How do you deal with a flaky test?'],
+  'Theory of computation': ['Is the language of balanced parentheses regular? Why not?', 'DFA vs NFA: are they equally powerful?'],
+  'Computer architecture': ['Explain pipelining and one hazard it causes.', 'How does cache associativity affect miss rate?'],
+  'Compiler design': ['What does each compiler phase produce?', 'Why is left recursion a problem for top-down parsers?'],
+};
+const SECTOR_DEFAULT_Q = {
+  private_sde: ['Data structures & algorithms', 'OOP', 'DBMS', 'Operating systems', 'Networking', 'System design'],
+  govt_tech: ['Operating systems', 'DBMS', 'Networking', 'Theory of computation', 'Computer architecture', 'Data structures & algorithms'],
+  defence_officer: ['Networking', 'Operating systems', 'DBMS', 'Data structures & algorithms', 'OOP'],
+};
+const GATE_CS = ['General Aptitude', 'Engineering Mathematics', 'Discrete Mathematics', 'Digital Logic', 'Computer Organization & Architecture',
+  'Programming & Data Structures', 'Algorithms', 'Theory of Computation', 'Compiler Design', 'Operating Systems', 'Databases', 'Computer Networks'];
+function pickQuestions(skills, cat) {
+  const order = [...skills.filter(s => QBANK[s]), ...SECTOR_DEFAULT_Q[cat].filter(s => !skills.includes(s))];
+  const out = [];
+  for (let round = 0; round < 2 && out.length < 5; round++) {
+    for (const s of order) { const q = QBANK[s]?.at(round); if (q && out.length < 5) out.push([s, q]); }
+  }
+  return out;
+}
+function sectorStrategyHTML(j, cat) {
+  const t = `${j.title} ${j.org}`.toLowerCase();
+  if (cat === 'private_sde') return `
+    <p><b>DSA (LeetCode).</b> Arrays & strings, hashing, two pointers / sliding window, stacks & queues, linked lists, binary search,
+      trees & BST, heaps, graphs (BFS/DFS, shortest paths), dynamic programming. Aim for 2–3 mediums a day; re-solve the ones you missed.</p>
+    <p class="mt-2"><b>CS fundamentals.</b> OOP, DBMS (SQL joins, indexing, normalisation, transactions), OS (processes, threads, deadlock, scheduling, memory),
+      Computer Networks (TCP/UDP, HTTP, DNS).</p>
+    <p class="mt-2"><b>For SDE-1 rounds.</b> Be ready to explain one project end to end: design choices, a bug you fixed, what you would change.
+      Basic low-level design (classes for a parking lot or library) comes up often.</p>`;
+  if (cat === 'govt_tech') return `
+    <p><b>GATE CSE syllabus</b> (written tests and interviews draw on it): ${GATE_CS.map(esc).join(' · ')}.</p>
+    <p class="mt-2"><b>How to use it.</b> Solve previous GATE papers subject-wise; for interview-based selection (e.g. DRDO RAC, ISRO), revise two core
+      subjects deeply and be ready to explain your final-year project. Check the notice for whether selection is by GATE score, a written test or interview.</p>`;
+  const air = /afcat|air force|\biaf\b/.test(t), cds = /\bcds\b|combined defen/.test(t);
+  return `
+    ${air ? '<p><b>AFCAT written test</b>: General Awareness, Verbal Ability in English, Numerical Ability, Reasoning & Military Aptitude; ground-duty technical branches also take the EKT. Then the AFSB.</p>' : ''}
+    ${cds ? '<p><b>CDS written test</b>: English, General Knowledge and Elementary Mathematics (OTA takes English and GK only). Then the SSB.</p>' : ''}
+    <p class="${air || cds ? 'mt-2' : ''}"><b>SSB / AFSB (5 days).</b> Stage 1 screening: Officer Intelligence Rating tests and the PPDT (picture story + group discussion).
+      Stage 2: psychology tests (TAT, WAT, SRT, self-description), group tasks with the GTO (group discussion, planning exercise, outdoor tasks, lecturette),
+      a personal interview, then the conference.${air ? ' Flying branch candidates also take the CPSS.' : ''}</p>
+    <p class="mt-2"><b>How to prepare.</b> Daily newspaper and current affairs, physical fitness (running, push-ups, sit-ups), practise writing stories and
+      word associations under time, and know your own resume, hobbies and reasons for joining in depth: the interview is about you more than about CS.</p>
+    <p class="mt-2 text-xs text-slate-500">Exam patterns change: confirm sections and marking in the current notice.</p>`;
+}
+function prepHTML(j, jdText) {
+  const cat = jobCat(j), text = jdText || `${j.title}\n${j.snippet || j.summary || ''}`;
+  const skills = [...findSkills(text)];
+  const fit = vault ? fitFor(j) : null;
+  const groups = {};
+  for (const s of skills) (groups[skillCategory(s)] ||= []).push(s);
+  const qs = pickQuestions(skills, cat);
+  const sectorName = { private_sde: 'SDE strategy', govt_tech: 'Govt tech strategy', defence_officer: 'Defence officer strategy' }[cat];
+  return `
+    <section class="rounded-2xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900">
+      <h3 class="font-semibold">Key topics from this job</h3>
+      ${skills.length ? Object.entries(groups).map(([g, list]) => `<p class="mt-2"><span class="text-xs font-medium uppercase tracking-wide text-slate-500">${esc(g)}</span><br>${list.map(s => {
+          const have = fit?.matched.includes(s), miss = fit?.missing.includes(s);
+          return `<span class="mr-1 mt-1 inline-block rounded-md px-1.5 py-0.5 text-xs ${have ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' : miss ? 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200' : 'bg-slate-100 dark:bg-slate-800'}">${esc(s)}${have ? ' ✓' : miss ? ' · revise' : ''}</span>`;
+        }).join('')}</p>`).join('')
+        : `<p class="mt-1 text-slate-500">${jdText ? 'No specific skills named in the description.' : 'No job description saved for this job yet, so topics come from the sector plan below.'}</p>`}
+      ${fit?.missing.length ? `<p class="mt-2 text-xs text-slate-500">Amber = in the job, not in your resume: revise these first.</p>` : ''}
+    </section>
+    <section class="rounded-2xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900">
+      <h3 class="font-semibold">5 practice questions</h3>
+      <ol class="mt-2 list-decimal space-y-2 pl-5">${qs.map(([s, q]) => `<li>${esc(q)} <span class="text-xs text-slate-400">(${esc(s)})</span></li>`).join('')}</ol>
+      <p class="mt-2 text-xs text-slate-500">Picked from a fixed question bank by the skills this job names; practice prompts, not the employer's actual questions.</p>
+    </section>
+    <section class="rounded-2xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900">
+      <h3 class="font-semibold">${esc(sectorName)}</h3>
+      <div class="mt-2 text-slate-700 dark:text-slate-300">${sectorStrategyHTML(j, cat)}</div>
+    </section>
+    <button data-paction="prepprompt" class="w-full rounded-xl border border-indigo-300 py-2.5 text-sm font-semibold text-indigo-700 dark:border-indigo-800 dark:text-indigo-300">Copy AI prompt for a 2-week prep plan</button>
+    <p class="text-center text-xs text-slate-500">The prompt holds only the job, not your personal details.</p>`;
+}
+async function openPrep(j) {
+  panelJob = j;
+  openPanel(`Prep strategy · ${companyName(j)}`, roleName(j), prepHTML(j, (jdCache && jdCache[j.id]) || ''));
+  const jd = await loadJD(j.id);
+  if (panelJob === j && !$('#panel-sheet').hidden && jd) $('#panel-body').innerHTML = prepHTML(j, jd);
+}
+$('#panel-body').addEventListener('click', async e => {
+  const j = panelJob; if (!j) return;
+  const c = e.target.closest('[data-gcopy]');
+  if (c) {
+    const [sec, label] = c.dataset.gcopy.split('|'), v = vv(sec, label);
+    if (v) copyText(v, `${label} copied`); else toast(`${label} is empty in your vault`);
+    return;
+  }
+  const g = e.target.closest('[data-gaction]');
+  if (g && g.dataset.gaction === 'applied') { setStatus(j.id, 'applied'); $('#panel-body').innerHTML = guideHTML(j); return; }
+  const pa = e.target.closest('[data-paction]');
+  if (pa && pa.dataset.paction === 'prepprompt') {
+    const jd = (jdCache && jdCache[j.id]) || j.snippet || j.summary || '';
+    copyText(`I am preparing for this role: ${roleName(j)} at ${companyName(j)} (${j.sector === 'Govt' ? 'Indian government / defence' : 'private sector'}).
+
+Job description / notice text:
+${jd.slice(0, 4000) || '(not available - use the role title)'}
+
+Give me: 1) a 2-week day-by-day preparation plan, 2) the 10 most likely technical questions with short model answers, 3) for defence or govt roles, the selection stages and how to prepare for each. Be specific to this role.`, 'Prep prompt copied: paste it into any AI chat');
+  }
+});
+$('#panel-body').addEventListener('change', e => {
+  const cb = e.target.closest('[data-gstep]'); const j = panelJob;
+  if (!cb || !j) return;
+  const all = store.get(GUIDE_KEY, {}), set = new Set(all[j.id] || []);
+  cb.checked ? set.add(+cb.dataset.gstep) : set.delete(+cb.dataset.gstep);
+  all[j.id] = [...set]; store.set(GUIDE_KEY, all);
+  $('#panel-body').innerHTML = guideHTML(j);
+});
+
 $('#feed-notice').addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) showTab(g.dataset.goto); });
 $('#btn-refresh').addEventListener('click', () => loadFeed(true));
 
@@ -627,15 +964,18 @@ Fundamentals: Data Structures & Algorithms, OOP, DBMS, Operating Systems, Comput
 ## Certifications
 - NPTEL Programming in Java (Elite) · AWS Cloud Practitioner
 `;
+const defaultPrefs = () => ({ roles: 'SDE 1, Software Engineer, Backend Developer', sectors: { private: true, govt: true, defence: true },
+  locations: '', minLpa: '', days: '', shortGoal: '', longGoal: '' });
 const freshExtras = () => ({ resume: { master: SAMPLE_RESUME, updated: '' }, tailored: {},
-  ai: { provider: 'none', model: '', key: '', baseUrl: '', redact: true } });
+  ai: { provider: 'none', model: '', key: '', baseUrl: '', redact: true }, prefs: defaultPrefs() });
 const freshVault = () => ({ sections: VAULT_TEMPLATE.map(([title, fields], i) => ({
   id: uid(), title, open: i === 0, fields: fields.map(([label, value]) => ({ id: uid(), label, value })) })), ...freshExtras() });
 // Vaults saved by v2.0 have no resume/AI blocks; add them without touching existing data.
 function upgradeVault(v) {
   if (!v) return v;
   const x = freshExtras();
-  v.resume ??= x.resume; v.tailored ??= x.tailored; v.ai ??= x.ai;
+  v.resume ??= x.resume; v.tailored ??= x.tailored; v.ai ??= x.ai; v.prefs ??= x.prefs;
+  v.prefs.sectors ??= x.prefs.sectors;
   return v;
 }
 // Labels from the template that an older vault is missing (offered as a one-tap add for better autofill).
@@ -682,6 +1022,7 @@ function vaultInit() {
 }
 async function vaultSave() {
   if (!vault) return;
+  fitStamp++;                                        // resume / prefs may have changed: re-score the feed
   if (vaultKey) {
     store.set(K.vaultEnc, await encryptJSON(vault, vaultKey, vaultSalt));
     store.del(K.vault);
@@ -701,7 +1042,7 @@ async function vaultSetPassphrase(pass) {
   vaultSalt = b64(salt);
   await vaultSave();
 }
-function vaultLock() { if (vaultEncrypted()) { vault = null; vaultKey = null; } }
+function vaultLock() { if (vaultEncrypted()) { vault = null; vaultKey = null; fitStamp++; } }
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
@@ -847,6 +1188,63 @@ function manualFormHTML() {
       </div>
     </section>`;
 }
+let prefsOpen = false;
+const SHORT_GOALS = ['SDE-1 role', 'GATE (PSU / M.Tech)', 'Defence officer entry', 'Govt tech post', 'Not decided yet'];
+function candidateSummary() {
+  const f = profileFacts(), pf = vault.prefs || defaultPrefs();
+  const sample = isSampleResume(vault.resume.master);
+  const skills = [...findSkills(`${vault.resume.master}\n${f.skills}`)].slice(0, 8);
+  const role = vv('Experience', 'Current designation'), company = vv('Experience', 'Current company');
+  const certs = vv('Experience', 'Certifications');
+  const edu = [f.branch && `B.Tech, ${f.branch}`, f.passYear, f.cgpaRaw && `CGPA ${f.cgpaRaw.replace(/\s*\/\s*10/, '/10')}`].filter(Boolean).join(', ');
+  const lines = [
+    edu ? `${edu}.` : '',
+    f.expYears ? `${fmtYears(f.expYears)} of experience${role ? ` as ${role}${company ? ` at ${company}` : ''}` : ''}.` : 'Fresher.',
+    skills.length ? `Skills: ${skills.join(', ')}.` : '',
+    certs ? `Certifications: ${certs}.` : '',
+    pf.shortGoal ? `Now targeting: ${pf.shortGoal}${pf.roles && /SDE/i.test(pf.shortGoal) ? ` (${pf.roles})` : ''}.` : '',
+    pf.longGoal ? `Long term: ${pf.longGoal}` : '',
+  ].filter(Boolean);
+  return { text: lines.join(' '), sample };
+}
+function prefsHTML() {
+  const pf = vault.prefs || defaultPrefs(), sum = candidateSummary();
+  const cls = 'mt-1 w-full rounded-lg border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700';
+  return `
+    <section id="v-prefs" class="mt-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex items-center"><h2 class="font-semibold">Candidate summary</h2>
+        <button data-vact="copysummary" class="ml-auto rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-indigo-700 dark:border-slate-700 dark:text-indigo-300">Copy</button></div>
+      <p id="v-summary" class="mt-2 text-sm leading-relaxed">${esc(sum.text)}</p>
+      <p class="mt-1 text-xs ${sum.sample ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500'}">${sum.sample ? 'Still built from sample data: import your resume PDF above.' : 'Built only from your vault and resume; updates as they change.'}</p>
+
+      <h2 class="mt-5 font-semibold">Preferences</h2>
+      <p class="text-xs text-slate-500">Used for the Fit score on each job and the ★ Top fit list. Nothing here hides jobs except the search window.</p>
+      <div class="mt-3 grid gap-3 sm:grid-cols-2">
+        <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 sm:col-span-2">Target roles (comma-separated)
+          <input data-pf="roles" value="${esc(pf.roles)}" placeholder="SDE 1, Backend Developer" class="${cls}"></label>
+        <fieldset class="sm:col-span-2"><legend class="text-xs font-medium text-slate-600 dark:text-slate-300">Sectors</legend>
+          <div class="mt-1 flex flex-wrap gap-4 text-sm">
+            ${[['private', 'Private SDE'], ['govt', 'Govt Tech'], ['defence', 'Defence Officers']].map(([k, l]) =>
+              `<label class="flex items-center gap-2"><input type="checkbox" data-pf-sector="${k}" ${pf.sectors?.[k] !== false ? 'checked' : ''} class="h-5 w-5 accent-indigo-600">${l}</label>`).join('')}
+          </div></fieldset>
+        <label class="block text-xs font-medium text-slate-600 dark:text-slate-300">Locations (blank = anywhere)
+          <input data-pf="locations" value="${esc(pf.locations)}" placeholder="Bengaluru, Hyderabad, Remote" class="${cls}"></label>
+        <label class="block text-xs font-medium text-slate-600 dark:text-slate-300">Minimum pay (₹ LPA)
+          <input data-pf="minLpa" type="number" min="0" max="99" step="0.5" inputmode="decimal" value="${esc(pf.minLpa)}" placeholder="e.g. 6" class="${cls}"></label>
+        <label class="block text-xs font-medium text-slate-600 dark:text-slate-300">Active search window
+          <select data-pf="days" class="${cls}">${[['', 'Any time'], ['7', 'Last 7 days'], ['14', 'Last 14 days'], ['30', 'Last 30 days']].map(([v, l]) =>
+            `<option value="${v}" ${String(pf.days) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="block text-xs font-medium text-slate-600 dark:text-slate-300">Short-term goal
+          <select data-pf="shortGoal" class="${cls}"><option value="">Choose…</option>${SHORT_GOALS.map(g => `<option ${pf.shortGoal === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
+        <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 sm:col-span-2">Long-term goal
+          <textarea data-pf="longGoal" rows="2" placeholder="e.g. Backend/platform engineer owning a service in 3 years, or a Scientist post in defence R&D" class="${cls}">${esc(pf.longGoal)}</textarea></label>
+      </div>
+      <p class="mt-2 text-xs text-slate-500">Most listings don't state pay; those are scored without it. Govt notices state basic pay, which is never counted against you.</p>
+      <div class="mt-3 flex"><span id="v-prefs-saved" class="self-center text-xs text-slate-400">Saves as you type</span>
+        <button data-vact="prefs" class="ml-auto rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">Done</button></div>
+    </section>`;
+}
+
 function vaultEntryCardsHTML() {
   const card = 'flex min-h-[96px] flex-col justify-center gap-1 rounded-2xl border-2 p-3 text-left';
   return `
@@ -861,8 +1259,14 @@ function vaultEntryCardsHTML() {
         <span class="text-[11px] leading-snug text-slate-500">Parents' names, DOB, category, GATE ID, AFCAT roll no., notice period, Q&amp;A</span>
       </button>
     </div>
+    <button data-vact="prefs" aria-expanded="${prefsOpen}" class="mt-3 flex w-full items-center gap-3 rounded-2xl border-2 p-3 text-left ${prefsOpen ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950' : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900'}">
+      <span class="min-w-0 flex-1"><span class="block text-sm font-semibold">🎯 Preferences &amp; summary</span>
+        <span class="block truncate text-[11px] text-slate-500">${esc([vault.prefs?.shortGoal, vault.prefs?.roles].filter(Boolean).join(' · ') || 'Target roles, sectors, locations, pay, goals')}</span></span>
+      <span class="text-xs text-indigo-700 dark:text-indigo-300">${prefsOpen ? 'Close' : 'Open'}</span>
+    </button>
     <div id="v-pdf-status" class="${pdfBusy || pdfError ? 'mt-3' : ''}">${pdfBusy || pdfError ? pdfStatusHTML() : ''}</div>
-    ${manualOpen ? manualFormHTML() : ''}`;
+    ${manualOpen ? manualFormHTML() : ''}
+    ${prefsOpen ? prefsHTML() : ''}`;
 }
 
 function renderVault() {
@@ -956,6 +1360,11 @@ $('#view-vault').addEventListener('click', async e => {
     e.preventDefault();
     const sec = vault.sections.find(s => s.id === secId);
     copyText(sec.fields.map(f => `${f.label}: ${f.value}`).join('\n'), `${sec.title} copied`);
+  } else if (act === 'prefs') {
+    prefsOpen = !prefsOpen; renderVault();
+    if (prefsOpen) $('#v-prefs')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  } else if (act === 'copysummary') {
+    copyText(candidateSummary().text, 'Summary copied');
   } else if (act === 'manual') {
     manualOpen = !manualOpen; renderVault();
     if (manualOpen) $('#v-manual')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -1024,6 +1433,19 @@ $('#view-vault').addEventListener('input', e => {
     return;
   }
   if (!vault) return;
+  if (e.target.dataset.pf || e.target.dataset.pfSector) {
+    const pf = vault.prefs ||= defaultPrefs();
+    if (e.target.dataset.pfSector) (pf.sectors ||= {})[e.target.dataset.pfSector] = e.target.checked;
+    else pf[e.target.dataset.pf] = e.target.value;
+    const st = $('#v-prefs-saved'); if (st) st.textContent = 'Saving…';
+    clearTimeout(vaultInputTimer);
+    vaultInputTimer = setTimeout(async () => {
+      await vaultSave();
+      const s2 = $('#v-prefs-saved'); if (s2) s2.textContent = vaultEncrypted() ? 'Saved · encrypted' : 'Saved';
+      const sm = $('#v-summary'); if (sm) sm.textContent = candidateSummary().text;
+    }, 400);
+    return;
+  }
   if (e.target.dataset.mf || e.target.closest?.('[data-qa]')) {
     if (e.target.dataset.mf) {
       const m = MANUAL_FIELDS.find(x => x.k === e.target.dataset.mf);
@@ -1069,7 +1491,7 @@ $('#view-vault').addEventListener('drop', e => {
 });
 $('#view-vault').addEventListener('change', async e => {
   if (e.target.id === 'vaultPdfInput') { const f = e.target.files[0]; e.target.value = ''; return handlePdf(f); }
-  if (e.target.dataset.mf) {                    // selects / date pickers on browsers that fire no 'input'
+  if (e.target.dataset.mf || e.target.dataset.pf || e.target.dataset.pfSector) {   // selects, pickers, checkboxes
     e.target.dispatchEvent(new Event('input', { bubbles: true }));
     return;
   }
