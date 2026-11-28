@@ -130,7 +130,7 @@ BUILTIN_SOURCES: list[dict] = [
      "url": gnews('("Combined Defence Services" OR "CDS 1" OR "CDS 2" OR "Technical Graduate Course" OR "Indian Army TGC" '
                   'OR "SSC Tech" OR "Territorial Army officer") (notification OR recruitment) when:21d')},
     {"id": "news_def_navy", "name": "Defence: Navy (INET/SSC/Naval Architect)", "type": "rss", "sector": "Govt", "org": "Indian Navy",
-     "url": gnews('("Indian Navy" OR INET) ("SSC Officer" OR "SSC Executive" OR "SSC Technical" OR INET OR "Naval Architect" '
+     "url": gnews('("Indian Navy" OR "Indian Navy Entrance Test" OR joinindiannavy) ("SSC Officer" OR "SSC Executive" OR "SSC Technical" OR INET OR "Naval Architect" '
                   'OR "Executive Branch") (notification OR recruitment) when:21d')},
     {"id": "news_def_cg_capf", "name": "Defence: Coast Guard & CAPF AC", "type": "rss", "sector": "Govt", "org": "Coast Guard",
      "url": gnews('("Coast Guard Assistant Commandant" OR "Assistant Commandant General Duty" OR "Assistant Commandant Technical" '
@@ -1182,12 +1182,40 @@ def relabel_org(j: dict) -> str:
     return org_from_host(j.get("official_url", "")) or detect_org(j.get("title", ""), j.get("org", ""), j.get("summary", ""))
 
 
+# Officer entries get a dozen headlines per cycle ("AFCAT 1 2027 Notification Out", "AFCAT 01/2027 registration begins",
+# "AFCAT 1 Apply Online 2027: Direct Link"...). Headline similarity misses most of them, so they are grouped by
+# entry + year instead and only the first one is kept.
+OFFICER_GROUPS = [
+    ("AFCAT", r"afcat|air force common admission test"), ("NCC", r"ncc (?:special )?entry"),
+    ("CDS", r"\bcds\b|combined defen[cs]e services"), ("TGC", r"\btgc\b|technical graduate course"),
+    ("SSC Tech", r"ssc[- ]?\(?tech"), ("TA", r"territorial army"), ("INET", r"\binet\b|indian navy entrance test"),
+    ("Navy SSC", r"ssc (?:executive|officer|it)\b|executive branch"), ("Naval Architect", r"naval architect"),
+    ("CG AC", r"coast guard.*assistant commandant|assistant commandant.*coast guard"),
+    ("CAPF AC", r"capf|central armed police"), ("AC", r"assistant commandant"),
+]
+
+
+def officer_group_key(title: str) -> str | None:
+    t = clean_text(title).lower()
+    for name, pat in OFFICER_GROUPS:
+        if re.search(pat, t):
+            years = re.findall(r"\b20(\d\d)\b", t)
+            return f"{name}:{max(years) if years else '?'}"
+    return None
+
+
 def feed_duplicate_ids(jobs: list[dict]) -> set:
     """IDs of news items that repeat an earlier news item (oldest copy is kept)."""
-    dups, seen = set(), []
+    dups, seen, groups = set(), [], set()
     for j in sorted(jobs, key=lambda x: x.get("first_seen", "")):
         if not j.get("is_news"):
             continue
+        key = officer_group_key(j.get("title", "")) if j.get("category") == "defence_officer" else None
+        if key and not key.endswith(":?"):
+            if key in groups:
+                dups.add(j.get("id"))
+                continue
+            groups.add(key)
         if any(is_near_duplicate(j.get("title", ""), t) for t in seen):
             dups.add(j.get("id"))
         else:
