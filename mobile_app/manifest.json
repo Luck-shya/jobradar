@@ -1,0 +1,22 @@
+{
+  "id": "./",
+  "name": "JobRadar: B.Tech Job Tracker",
+  "short_name": "JobRadar",
+  "description": "Govt and private tech job matches for B.Tech graduates, with a form-filling vault.",
+  "start_url": "./?tab=jobs&source=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "categories": ["productivity", "business"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Form Vault", "short_name": "Vault", "url": "./?tab=vault", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Settings", "url": "./?tab=settings", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

@@ -1,0 +1,994 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Personal job radar for B.Tech tech roles: govt and private feeds, form vault, alerts.">
+<title>JobRadar</title>
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/png" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./app.css">
+<style>
+  :root { -webkit-tap-highlight-color: transparent; }
+  body { padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+  .safe-top { padding-top: env(safe-area-inset-top); }
+  .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { scrollbar-width: none; }
+  .flash { animation: flash 1.6s ease-out 1; }
+  @keyframes flash { 0% { box-shadow: 0 0 0 3px #6366f1; } 100% { box-shadow: 0 0 0 0 transparent; } }
+</style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100">
+
+<!-- ======================= Header ======================= -->
+<header class="safe-top sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
+  <div class="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
+    <img src="./icons/icon-192.png" alt="" class="h-8 w-8 rounded-lg">
+    <div class="min-w-0 flex-1">
+      <h1 id="hdr-title" class="text-base font-semibold leading-tight">Jobs</h1>
+      <p id="hdr-sub" class="truncate text-xs text-slate-500 dark:text-slate-400">Loading…</p>
+    </div>
+    <button id="btn-install" hidden class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white active:bg-indigo-700">Install app</button>
+    <button id="btn-refresh" aria-label="Refresh feed" class="rounded-lg p-2 text-slate-600 active:bg-slate-100 dark:text-slate-300 dark:active:bg-slate-800">
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+    </button>
+  </div>
+  <div id="update-banner" hidden class="bg-indigo-600 px-4 py-2 text-center text-sm text-white">
+    A new version is ready. <button id="btn-update" class="ml-1 font-semibold underline">Reload</button>
+  </div>
+</header>
+
+<!-- ======================= Jobs ======================= -->
+<main id="view-jobs" class="mx-auto max-w-2xl px-4 pt-3">
+  <div class="relative">
+    <input id="job-search" type="search" placeholder="Search title or organisation" autocomplete="off"
+      class="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900">
+  </div>
+  <div id="job-chips" class="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1"></div>
+  <div id="feed-notice" class="mt-3 hidden rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"></div>
+  <ul id="job-list" class="mt-3 space-y-3 pb-6"></ul>
+</main>
+
+<!-- ======================= Vault ======================= -->
+<main id="view-vault" hidden class="mx-auto max-w-2xl px-4 pt-3 pb-6"></main>
+
+<!-- ======================= Settings ======================= -->
+<main id="view-settings" hidden class="mx-auto max-w-2xl space-y-4 px-4 pt-3 pb-6"></main>
+
+<!-- ======================= Bottom nav ======================= -->
+<nav class="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+  <div class="mx-auto grid max-w-2xl grid-cols-3">
+    <button data-tab="jobs" class="tab-btn flex flex-col items-center gap-0.5 py-2.5 text-xs font-medium">
+      <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 13h18"/></svg>
+      Jobs
+    </button>
+    <button data-tab="vault" class="tab-btn flex flex-col items-center gap-0.5 py-2.5 text-xs font-medium">
+      <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>
+      Vault
+    </button>
+    <button data-tab="settings" class="tab-btn flex flex-col items-center gap-0.5 py-2.5 text-xs font-medium">
+      <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      Settings
+    </button>
+  </div>
+</nav>
+
+<div id="toast" class="pointer-events-none fixed inset-x-0 z-30 flex justify-center px-4 opacity-0 transition-opacity duration-200" style="bottom: calc(5rem + env(safe-area-inset-bottom));">
+  <div id="toast-msg" class="rounded-full bg-slate-900 px-4 py-2 text-sm text-white shadow-lg dark:bg-white dark:text-slate-900"></div>
+</div>
+
+<script>
+'use strict';
+/* =====================================================================
+   JobRadar PWA - single file. Data stays on this device except:
+   - the job feed it downloads (public, from this site)
+   - settings you explicitly "Sync to backend" (GitHub API, your token)
+   ===================================================================== */
+const APP_VERSION = '2.0.0';
+
+/* ---------- tiny helpers ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+const todayISO = () => new Date().toISOString().slice(0, 10);
+const lines = el => el.value.split('\n').map(s => s.trim()).filter(Boolean);
+const clone = o => JSON.parse(JSON.stringify(o));
+
+const K = {
+  settings: 'jr.settings.v1', status: 'jr.status.v1', vault: 'jr.vault.v1',
+  vaultEnc: 'jr.vault.enc.v1', gh: 'jr.github.v1', lastSeen: 'jr.lastseen.v1'
+};
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { toast('Could not save: storage blocked or full'); return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch {} }
+};
+
+let toastTimer;
+function toast(msg) {
+  $('#toast-msg').textContent = msg;
+  $('#toast').style.opacity = '1';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').style.opacity = '0'; }, 1800);
+}
+
+async function copyText(text, label = 'Copied') {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch {}
+    ta.remove();
+  }
+  if (navigator.vibrate) navigator.vibrate(15);
+  toast(label);
+}
+
+function timeAgo(iso) {
+  if (!iso) return 'never';
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 90) return 'just now';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  return Math.round(s / 86400) + ' d ago';
+}
+
+/* ---------- keyword matching (same rules as the backend) ---------- */
+const kwCache = new Map();
+function kwRe(kw) {
+  const k = kw.toLowerCase().trim();
+  if (!kwCache.has(k)) kwCache.set(k, new RegExp('(?<![a-z0-9])' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-z0-9])'));
+  return kwCache.get(k);
+}
+const kwHit = (text, list) => (list || []).find(kw => kw && kwRe(kw).test(text)) || null;
+const normQuotes = s => String(s || '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ');
+
+/* ---------- defaults (used until the first feed arrives) ---------- */
+const DEFAULT_SOURCES = [
+  { id: 'isro', name: 'ISRO Current Opportunities', sector: 'Govt' },
+  { id: 'news_drdo', name: 'News: DRDO/RAC Scientist B', sector: 'Govt' },
+  { id: 'news_nic', name: 'News: NIC/NIELIT Scientist', sector: 'Govt' },
+  { id: 'news_upsc', name: 'News: UPSC technical', sector: 'Govt' },
+  { id: 'news_ssc', name: 'News: SSC technical', sector: 'Govt' },
+  { id: 'news_bank_it', name: 'News: IBPS/Bank IT Officer', sector: 'Govt' },
+  { id: 'news_state_psc', name: 'News: State PSC programmer/IT', sector: 'Govt' },
+  { id: 'news_psu_get', name: 'News: PSU Engineer Trainee', sector: 'Govt' },
+  { id: 'linkedin', name: 'LinkedIn (guest search)', sector: 'Private' }
+];
+const FALLBACK_CFG = {
+  max_experience_years: 2,
+  role_keywords: ['software engineer', 'software developer', 'sde', 'sde-1', 'sde 1', 'junior software engineer',
+    'associate software engineer', 'graduate engineer trainee', 'engineer trainee', 'developer', 'programmer',
+    'qa', 'quality assurance', 'test engineer', 'sdet', 'technical support', 'support engineer',
+    'systems analyst', 'system analyst', 'scientist b', "scientist 'b'", 'scientist/engineer', 'scientist',
+    'scientific officer', 'it officer', 'specialist officer', 'technical officer'],
+  exclude_title_keywords: ['senior', 'sr', 'sr.', 'lead', 'principal', 'manager', 'architect', 'director', 'intern',
+    'answer key', 'admit card', 'result', 'results', 'response sheet', 'selection panel', 'shortlisted', 'merit list', 'syllabus'],
+  non_target_post_keywords: ['driver', 'cook', 'fireman', 'nurse', 'medical officer', 'teacher', 'stenographer', 'technician', 'jrf'],
+  my_branch_aliases: ['computer science', 'computer', 'cse', 'information technology', 'software'],
+  other_disciplines: ['civil', 'mechanical', 'electrical', 'chemical', 'aeronautical', 'architecture'],
+  linkedin_keywords: ['Software Engineer fresher', 'SDE 1', 'Junior Software Engineer', 'QA Engineer', 'Technical Support Engineer', 'Systems Analyst'],
+  custom_rss: [], sources_enabled: {}, sectors_enabled: { Govt: true, Private: true }
+};
+
+/* ---------- state ---------- */
+let settings = Object.assign({ feedUrl: './data/jobs.json', hideExpired: true, vapidKey: '', overrides: {} }, store.get(K.settings, {}));
+let jobStatus = store.get(K.status, {});           // id -> {saved, applied, hidden}
+let feed = null, feedError = '', feedFromCache = false, loading = false;
+let prevSeen = store.get(K.lastSeen, '');
+let chip = 'all', query = '';
+let currentTab = 'jobs';
+
+const saveSettings = () => store.set(K.settings, settings);
+const cfg = key => settings.overrides[key] ?? feed?.config?.[key] ?? FALLBACK_CFG[key];
+const sourceList = () => (feed?.sources?.length ? feed.sources : DEFAULT_SOURCES);
+
+/* =====================================================================
+   FEED
+   ===================================================================== */
+async function loadFeed(manual = false) {
+  if (loading) return;
+  loading = true;
+  $('#hdr-sub').textContent = 'Refreshing…';
+  try {
+    const url = settings.feedUrl + (settings.feedUrl.includes('?') ? '&' : '?') + 't=' + Date.now();
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (!Array.isArray(data.jobs)) throw new Error('feed has no "jobs" list');
+    feed = data;
+    feedError = '';
+    feedFromCache = res.headers.get('x-jr-cache') === '1';
+    if (!settings.vapidKey && feed.push_public_key) { settings.vapidKey = feed.push_public_key; saveSettings(); }
+    if (manual) toast(feedFromCache ? 'Offline: showing saved feed' : 'Feed updated');
+  } catch (e) {
+    feedError = e.message || String(e);
+    if (manual) toast('Could not load feed');
+  } finally {
+    loading = false;
+    renderJobs();
+    if (currentTab === 'settings') renderSettings();
+  }
+}
+
+function visibleJobs() {
+  if (!feed) return [];
+  const roles = cfg('role_keywords'), excl = cfg('exclude_title_keywords'), noise = cfg('non_target_post_keywords');
+  const srcOn = cfg('sources_enabled') || {}, secOn = cfg('sectors_enabled') || {};
+  const today = todayISO();
+  const q = query.toLowerCase();
+  return feed.jobs.filter(j => {
+    const st = jobStatus[j.id] || {};
+    if (chip === 'hidden') return st.hidden;
+    if (st.hidden) return false;
+    if (chip === 'saved' && !st.saved) return false;
+    if (chip === 'applied' && !st.applied) return false;
+    if (chip === 'govt' && j.sector !== 'Govt') return false;
+    if (chip === 'private' && j.sector !== 'Private') return false;
+    if (q && !(j.title + ' ' + j.org).toLowerCase().includes(q)) return false;
+    if (chip === 'saved' || chip === 'applied') return true;     // never hide your own picks
+    if (secOn[j.sector] === false || srcOn[j.source_id] === false) return false;
+    if (settings.hideExpired && j.deadline && j.deadline < today) return false;
+    const t = normQuotes(j.title).toLowerCase();
+    if (kwHit(t, excl)) return false;
+    const role = kwHit(t, roles) || (j.sector === 'Govt' && kwHit(normQuotes(j.title + ' ' + (j.summary || '')).toLowerCase(), roles));
+    if (!role && kwHit(t, noise)) return false;
+    return !!role;
+  });
+}
+
+function deadlineBadge(iso) {
+  if (!iso) return '<span class="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">No deadline found</span>';
+  const days = Math.round((new Date(iso + 'T23:59:59') - new Date()) / 86400000);
+  const label = new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  let cls = 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300';
+  if (days < 0) cls = 'bg-slate-200 text-slate-500 line-through dark:bg-slate-800 dark:text-slate-500';
+  else if (days <= 3) cls = 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300';
+  else if (days <= 7) cls = 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300';
+  const left = days < 0 ? 'closed' : days === 0 ? 'today' : days + 'd left';
+  return `<span class="rounded-md px-2 py-0.5 text-xs font-medium ${cls}">Last date ${esc(label)} · ${left}</span>`;
+}
+
+function jobCard(j) {
+  const st = jobStatus[j.id] || {};
+  const isNew = prevSeen && j.first_seen > prevSeen;
+  const sectorCls = j.sector === 'Govt'
+    ? 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300'
+    : 'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300';
+  const degreeOk = /B\.Tech|Any graduate/.test(j.degree || '');
+  const degreeCls = degreeOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400';
+  const applyLabel = j.is_news ? 'Read notice' : 'Apply';
+  return `
+  <li id="job-${esc(j.id)}" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <div class="flex items-center gap-2 text-xs">
+      <span class="rounded-md px-2 py-0.5 font-semibold ${sectorCls}">${j.sector === 'Govt' ? 'GOVT' : 'PRIVATE'}</span>
+      <span class="min-w-0 flex-1 truncate font-medium text-slate-600 dark:text-slate-300">${esc(j.org)}</span>
+      ${isNew ? '<span class="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">NEW</span>' : ''}
+    </div>
+    <h3 class="mt-2 text-[15px] font-semibold leading-snug">${esc(j.title)}</h3>
+    <div class="mt-2 flex flex-wrap gap-1.5">${deadlineBadge(j.deadline)}</div>
+    <p class="mt-2 text-xs ${degreeCls}">${esc(j.degree || 'Degree not stated')}</p>
+    ${j.notes ? `<p class="mt-1 text-xs text-amber-700 dark:text-amber-400">${esc(j.notes)}</p>` : ''}
+    ${j.is_news ? '<p class="mt-1 text-xs text-slate-500">News source: the official apply link is inside the article.</p>' : ''}
+    <p class="mt-1 truncate text-[11px] text-slate-400">${esc(j.source)}${j.location ? ' · ' + esc(j.location) : ''}${j.posted ? ' · posted ' + esc(j.posted) : ''}</p>
+    <div class="mt-3 grid grid-cols-4 gap-2 text-sm">
+      <a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer" data-act="open" data-id="${esc(j.id)}"
+         class="col-span-2 rounded-xl bg-indigo-600 py-2 text-center font-semibold text-white active:bg-indigo-700">${applyLabel} ↗</a>
+      <button data-act="save" data-id="${esc(j.id)}" class="rounded-xl border py-2 font-medium ${st.saved ? 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'border-slate-200 dark:border-slate-700'}">${st.saved ? 'Saved' : 'Save'}</button>
+      <button data-act="applied" data-id="${esc(j.id)}" class="rounded-xl border py-2 font-medium ${st.applied ? 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' : 'border-slate-200 dark:border-slate-700'}">${st.applied ? 'Applied ✓' : 'Applied'}</button>
+    </div>
+    <div class="mt-2 flex justify-end gap-4 text-xs text-slate-500">
+      <button data-act="copylink" data-id="${esc(j.id)}">Copy link</button>
+      <button data-act="hide" data-id="${esc(j.id)}">${st.hidden ? 'Unhide' : 'Hide'}</button>
+    </div>
+  </li>`;
+}
+
+function renderJobs() {
+  const sub = $('#hdr-sub');
+  const failed = (feed?.sources || []).filter(s => s.enabled && s.ok === false).length;
+  if (feed) {
+    sub.textContent = `Updated ${timeAgo(feed.generated_at)}${failed ? ` · ${failed} source${failed > 1 ? 's' : ''} failed` : ''}${feedFromCache ? ' · offline' : ''}`;
+  } else {
+    sub.textContent = feedError ? 'Feed unavailable' : 'Loading…';
+  }
+  if (currentTab === 'jobs') $('#hdr-title').textContent = 'Jobs';
+
+  const counts = { all: 0, govt: 0, private: 0, saved: 0, applied: 0, hidden: 0 };
+  const savedChip = chip;
+  for (const c of Object.keys(counts)) { chip = c; counts[c] = visibleJobs().length; }
+  chip = savedChip;
+  const labels = { all: 'All', govt: 'Govt', private: 'Private', saved: 'Saved', applied: 'Applied', hidden: 'Hidden' };
+  $('#job-chips').innerHTML = Object.keys(labels).map(c => `
+    <button data-chip="${c}" class="shrink-0 rounded-full border px-3 py-1.5 text-sm ${chip === c
+      ? 'border-indigo-600 bg-indigo-600 text-white'
+      : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}">
+      ${labels[c]} <span class="opacity-70">${counts[c]}</span></button>`).join('');
+
+  const notice = $('#feed-notice');
+  if (feedError && !feed) {
+    notice.classList.remove('hidden');
+    notice.innerHTML = `<b>No feed yet.</b> ${esc(feedError)}.<br>Run the GitHub Action once (Actions → JobRadar scraper → Run workflow), then tap refresh.`;
+  } else if (failed) {
+    notice.classList.remove('hidden');
+    notice.innerHTML = `${failed} source${failed > 1 ? 's' : ''} failed on the last run. <button data-goto="settings" class="font-semibold underline">See which</button>`;
+  } else {
+    notice.classList.add('hidden');
+  }
+
+  const list = visibleJobs();
+  $('#job-list').innerHTML = list.length ? list.map(jobCard).join('') : (feed ? `
+    <li class="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">
+      ${chip === 'all' && !query ? 'No open matches right now. New ones arrive every 3 hours.' : 'Nothing here.'}
+    </li>` : '');
+
+  const unseen = feed ? feed.jobs.filter(j => prevSeen && j.first_seen > prevSeen && !(jobStatus[j.id] || {}).hidden).length : 0;
+  document.title = unseen ? `(${unseen}) JobRadar` : 'JobRadar';
+  if (navigator.setAppBadge) (unseen ? navigator.setAppBadge(unseen) : navigator.clearAppBadge()).catch(() => {});
+}
+
+function setStatus(id, key) {
+  const st = jobStatus[id] || {};
+  st[key] = !st[key];
+  jobStatus[id] = st;
+  store.set(K.status, jobStatus);
+  renderJobs();
+}
+
+$('#job-chips').addEventListener('click', e => {
+  const b = e.target.closest('[data-chip]');
+  if (b) { chip = b.dataset.chip; renderJobs(); }
+});
+$('#job-search').addEventListener('input', e => { query = e.target.value.trim(); renderJobs(); });
+$('#job-list').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const id = b.dataset.id, act = b.dataset.act;
+  if (act === 'open') return;          // native link
+  if (act === 'save') setStatus(id, 'saved');
+  if (act === 'applied') setStatus(id, 'applied');
+  if (act === 'hide') { setStatus(id, 'hidden'); toast((jobStatus[id] || {}).hidden ? 'Hidden' : 'Restored'); }
+  if (act === 'copylink') { const j = feed.jobs.find(x => x.id === id); if (j) copyText(j.url, 'Link copied'); }
+});
+$('#feed-notice').addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) showTab(g.dataset.goto); });
+$('#btn-refresh').addEventListener('click', () => loadFeed(true));
+
+/* =====================================================================
+   VAULT  (localStorage, optionally AES-GCM encrypted with a passphrase)
+   ===================================================================== */
+const VAULT_TEMPLATE = [
+  ['Personal', [['Full name', 'Lakshya YOUR_SURNAME'], ['Email', 'you@example.com'], ['Phone', '+91-98XXXXXX10'],
+    ['Date of birth', '14-05-2002'], ['Category', 'General'], ['PwBD', 'No'], ['Nationality', 'Indian'],
+    ['Current city', 'Jaipur, Rajasthan'], ['Permanent address', 'YOUR_ADDRESS'],
+    ['LinkedIn', 'https://www.linkedin.com/in/your-handle'], ['GitHub', 'https://github.com/your-handle']]],
+  ['Class 10', [['Board', 'CBSE'], ['School', 'Kendriya Vidyalaya No. 1, Jaipur'], ['Year', '2018'], ['Percentage', '91.2%'], ['Roll number', 'YOUR_10TH_ROLL']]],
+  ['Class 12', [['Board', 'CBSE'], ['Stream', 'PCM + Computer Science'], ['Year', '2020'], ['Percentage', '88.4%'], ['Roll number', 'YOUR_12TH_ROLL']]],
+  ['B.Tech', [['University', 'Rajasthan Technical University'], ['College', 'ABC Institute of Engineering & Technology'],
+    ['Branch', 'Computer Science & Engineering'], ['Duration', '2020 – 2024'], ['CGPA', '8.12 / 10'],
+    ['Percentage equivalent', '77.1%'], ['University roll no.', 'YOUR_UNIV_ROLL'], ['Backlogs', '0 active, 0 history']]],
+  ['GATE', [['Year / paper', '2025 / CS'], ['Score', '612'], ['AIR', '4210'], ['Registration no.', 'YOUR_GATE_REG'], ['Valid till', '31-03-2028']]],
+  ['Experience', [['Total experience', '1 year 4 months'],
+    ['Current role', 'Associate Software Engineer, Sample Solutions LLP (Aug 2024 – present)'],
+    ['Previous role', 'Software Engineer Intern, Sample Tech Pvt. Ltd. (Jan – Jun 2024)'],
+    ['Skills', 'Java, Python, SQL, Data Structures & Algorithms, Spring Boot, Selenium, Linux, Git, REST APIs'],
+    ['Certifications', 'NPTEL Programming in Java (Elite); AWS Cloud Practitioner']]],
+  ['Screening answers', [
+    ['Why apply (private)', "I enjoy building reliable software end to end, and this role's focus on backend development and testing matches what I have done for the last year in Java and Python. I want a team where I can ship production code early and learn from strong code reviews."],
+    ['Why apply (govt)', 'I want to apply my Computer Science training to systems that serve the public at national scale. This post offers long-term technical ownership, structured growth, and work on mission-critical infrastructure, which I value more than short-term role changes.'],
+    ['Notice period', '30 days (negotiable to 15)'], ['Relocation', 'Yes, willing to relocate anywhere in India'],
+    ['Current CTC', '4.2 LPA'], ['Expected CTC', '6–7 LPA (negotiable)'],
+    ['Shifts', 'Yes, including rotational shifts for support roles'], ['Service bond', 'Yes, willing to sign a service bond'],
+    ['About me', 'B.Tech CSE (2024, CGPA 8.12) with about a year of experience in Java/Python backend work, SQL, and test automation. Comfortable with production support and writing clean, tested code.'],
+    ['Strengths', 'Debugging, writing clear documentation, learning new stacks quickly'],
+    ['Weakness', 'I over-test small changes; I now time-box this and rely on CI checks.'],
+    ['Career goal', 'Grow into a backend/platform engineer owning a service end to end within 3 years.']]]
+];
+const freshVault = () => ({ sections: VAULT_TEMPLATE.map(([title, fields], i) => ({
+  id: uid(), title, open: i === 0, fields: fields.map(([label, value]) => ({ id: uid(), label, value })) })) });
+
+let vault = null;            // decrypted data in memory (null = locked)
+let vaultKey = null;         // CryptoKey while unlocked (encrypted mode)
+let vaultSalt = null;        // base64 salt for the current key
+let vaultEdit = false, vaultFilter = '', hiddenAt = 0;
+const AUTO_LOCK_MS = 5 * 60 * 1000;
+
+/* --- crypto: PBKDF2-SHA256 (310k) -> AES-GCM-256 --- */
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function deriveKey(pass, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function encryptJSON(obj, key, saltB64) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  return { v: 1, kdf: 'PBKDF2-SHA256-310000', salt: saltB64, iv: b64(iv), ct: b64(ct) };
+}
+async function decryptJSON(enc, key) {
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(enc.iv) }, key, unb64(enc.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+const vaultEncrypted = () => !!store.get(K.vaultEnc, null);
+function vaultInit() {
+  if (vaultEncrypted()) { vault = null; return; }
+  vault = store.get(K.vault, null) || freshVault();
+}
+async function vaultSave() {
+  if (!vault) return;
+  if (vaultKey) {
+    store.set(K.vaultEnc, await encryptJSON(vault, vaultKey, vaultSalt));
+    store.del(K.vault);
+  } else {
+    store.set(K.vault, vault);
+  }
+}
+async function vaultUnlock(pass) {
+  const enc = store.get(K.vaultEnc, null);
+  const key = await deriveKey(pass, unb64(enc.salt));
+  try { vault = await decryptJSON(enc, key); } catch { throw new Error('Wrong passphrase'); }
+  vaultKey = key; vaultSalt = enc.salt;
+}
+async function vaultSetPassphrase(pass) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  vaultKey = await deriveKey(pass, salt);
+  vaultSalt = b64(salt);
+  await vaultSave();
+}
+function vaultLock() { if (vaultEncrypted()) { vault = null; vaultKey = null; } }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS && vaultEncrypted() && vault) {
+    vaultLock();
+    if (currentTab === 'vault') renderVault();
+  }
+  if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) loadFeed();
+});
+
+/* --- import an old profile.json (from the Python version) or a vault backup --- */
+const human = k => k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).replace(/\bBtech\b/, 'B.Tech').replace(/\bGate\b/, 'GATE');
+function flattenInto(obj, prefix, out) {
+  for (const [k, v] of Object.entries(obj)) {
+    if (k.startsWith('_')) continue;
+    if (v && typeof v === 'object' && !Array.isArray(v)) flattenInto(v, prefix + human(k) + ' › ', out);
+    else if (Array.isArray(v)) out.push({ id: uid(), label: prefix + human(k), value: v.map(x => typeof x === 'object' ? Object.values(x).join(', ') : x).join('\n') });
+    else out.push({ id: uid(), label: prefix + human(k), value: String(v ?? '') });
+  }
+}
+function profileToVault(p) {
+  const skip = new Set(['job_preferences', 'alert_fields']);
+  const sections = [], misc = [];
+  for (const [k, v] of Object.entries(p)) {
+    if (skip.has(k) || k.startsWith('_')) continue;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const vals = Object.entries(v).filter(([kk]) => !kk.startsWith('_'));
+      if (vals.length && vals.every(([, x]) => x && typeof x === 'object' && !Array.isArray(x))) {
+        for (const [sk, sv] of vals) { const f = []; flattenInto(sv, '', f); sections.push({ id: uid(), title: human(sk), fields: f }); }
+      } else { const f = []; flattenInto(v, '', f); sections.push({ id: uid(), title: human(k), fields: f }); }
+    } else if (Array.isArray(v) && v.some(x => x && typeof x === 'object')) {
+      sections.push({ id: uid(), title: human(k), fields: v.map((x, i) => ({ id: uid(), label: `${human(k)} ${i + 1}`,
+        value: typeof x === 'object' ? Object.entries(x).map(([a, b]) => `${human(a)}: ${b}`).join('\n') : String(x) })) });
+    } else {
+      misc.push({ id: uid(), label: human(k), value: Array.isArray(v) ? v.join(', ') : String(v ?? '') });
+    }
+  }
+  if (misc.length) sections.push({ id: uid(), title: 'Other', fields: misc });
+  if (sections[0]) sections[0].open = true;
+  return { sections };
+}
+
+function vaultField(sec, f) {
+  if (vaultEdit) return `
+    <div class="space-y-1.5 border-t border-slate-100 py-3 dark:border-slate-800" data-field="${f.id}" data-sec="${sec.id}">
+      <div class="flex gap-2">
+        <input data-in="label" value="${esc(f.label)}" placeholder="Label" class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-transparent px-2 py-1.5 text-xs font-medium dark:border-slate-700">
+        <button data-vact="delfield" class="rounded-lg px-2 text-xs text-red-600">Delete</button>
+      </div>
+      <textarea data-in="value" rows="${Math.min(6, Math.max(1, Math.ceil(f.value.length / 40)))}" class="w-full rounded-lg border border-slate-200 bg-transparent px-2 py-1.5 text-sm dark:border-slate-700">${esc(f.value)}</textarea>
+    </div>`;
+  const placeholder = /^YOUR_/.test(f.value);
+  return `
+    <div class="flex items-start gap-3 border-t border-slate-100 py-2.5 dark:border-slate-800">
+      <button data-vact="copy" data-field="${f.id}" data-sec="${sec.id}" class="min-w-0 flex-1 text-left">
+        <span class="block text-[11px] font-medium uppercase tracking-wide text-slate-500">${esc(f.label)}</span>
+        <span class="block whitespace-pre-wrap break-words text-sm ${placeholder ? 'text-amber-600' : ''}">${esc(f.value) || '<span class="text-slate-400">empty</span>'}</span>
+      </button>
+      <button data-vact="copy" data-field="${f.id}" data-sec="${sec.id}" aria-label="Copy ${esc(f.label)}"
+        class="shrink-0 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-indigo-700 active:bg-indigo-50 dark:border-slate-700 dark:text-indigo-300 dark:active:bg-slate-800">Copy</button>
+    </div>`;
+}
+
+function renderVault() {
+  const el = $('#view-vault');
+  if (!vault) {
+    el.innerHTML = `
+      <div class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <h2 class="text-lg font-semibold">Vault locked</h2>
+        <p class="mt-1 text-sm text-slate-500">Enter your passphrase. It never leaves this phone.</p>
+        <form id="unlock-form" class="mt-4 flex gap-2">
+          <input id="unlock-pass" type="password" autocomplete="current-password" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-transparent px-3 py-2.5 dark:border-slate-700" placeholder="Passphrase">
+          <button class="rounded-xl bg-indigo-600 px-4 font-semibold text-white">Unlock</button>
+        </form>
+        <p id="unlock-err" class="mt-2 text-sm text-red-600"></p>
+      </div>`;
+    $('#unlock-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      $('#unlock-err').textContent = 'Unlocking…';
+      try { await vaultUnlock($('#unlock-pass').value); renderVault(); }
+      catch (err) { $('#unlock-err').textContent = err.message; }
+    });
+    setTimeout(() => $('#unlock-pass')?.focus(), 50);
+    return;
+  }
+  const q = vaultFilter.toLowerCase();
+  const secs = vault.sections.map(sec => {
+    const fields = q ? sec.fields.filter(f => (f.label + ' ' + f.value).toLowerCase().includes(q)) : sec.fields;
+    if (q && !fields.length && !sec.title.toLowerCase().includes(q)) return '';
+    return `
+    <details class="rounded-2xl border border-slate-200 bg-white px-4 dark:border-slate-800 dark:bg-slate-900" data-secbox="${sec.id}" ${sec.open || q ? 'open' : ''}>
+      <summary class="flex cursor-pointer list-none items-center gap-2 py-3">
+        ${vaultEdit
+          ? `<input data-sectitle="${sec.id}" value="${esc(sec.title)}" class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-transparent px-2 py-1 font-semibold dark:border-slate-700">`
+          : `<span class="flex-1 font-semibold">${esc(sec.title)}</span><span class="text-xs text-slate-400">${sec.fields.length}</span>`}
+        ${vaultEdit ? '' : `<button data-vact="copysec" data-sec="${sec.id}" class="rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300">Copy all</button>`}
+      </summary>
+      ${fields.map(f => vaultField(sec, f)).join('')}
+      ${vaultEdit ? `<div class="flex justify-between border-t border-slate-100 py-3 text-sm dark:border-slate-800">
+        <button data-vact="addfield" data-sec="${sec.id}" class="font-medium text-indigo-700 dark:text-indigo-300">+ Add field</button>
+        <button data-vact="delsec" data-sec="${sec.id}" class="text-red-600">Delete section</button></div>` : ''}
+    </details>`;
+  }).join('');
+
+  const enc = vaultEncrypted();
+  el.innerHTML = `
+    <div class="flex items-center gap-2">
+      <input id="vault-search" type="search" value="${esc(vaultFilter)}" placeholder="Find a field (e.g. roll, CGPA)"
+        class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-900">
+      <button data-vact="toggleedit" class="rounded-xl border px-3 py-2.5 text-sm font-semibold ${vaultEdit ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 dark:border-slate-700'}">${vaultEdit ? 'Done' : 'Edit'}</button>
+      ${enc ? '<button data-vact="lock" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm dark:border-slate-700">Lock</button>' : ''}
+    </div>
+    ${enc ? '' : `<div class="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+      Stored <b>unencrypted</b> on this phone. Anything else served from the same site (for example your other GitHub Pages projects) can read it. Set a passphrase below.</div>`}
+    <p class="mt-3 text-xs text-slate-500">${vaultEdit ? 'Changes save automatically.' : 'Tap any value to copy it.'}</p>
+    <div id="vault-sections" class="mt-2 space-y-3">${secs}</div>
+    ${vaultEdit ? '<button data-vact="addsec" class="mt-3 w-full rounded-xl border border-dashed border-slate-300 py-3 text-sm font-medium dark:border-slate-700">+ Add section</button>' : ''}
+
+    <section class="mt-6 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <h2 class="font-semibold">Security & backup</h2>
+      <p class="text-xs text-slate-500">${enc
+        ? 'Encrypted with AES-256-GCM. Auto-locks 5 minutes after you leave the app. If you forget the passphrase, the data cannot be recovered. Keep an exported backup.'
+        : 'Use a passphrase of 10+ characters. A 4–6 digit PIN can be brute-forced by anyone who copies the encrypted data.'}</p>
+      <form id="pass-form" class="flex gap-2">
+        <input id="new-pass" type="password" autocomplete="new-password" minlength="8" placeholder="${enc ? 'New passphrase' : 'Set passphrase'}"
+          class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700">
+        <button class="rounded-xl bg-indigo-600 px-3 text-sm font-semibold text-white">${enc ? 'Change' : 'Encrypt'}</button>
+      </form>
+      <div class="grid grid-cols-2 gap-2 text-sm">
+        <button data-vact="export" class="rounded-xl border border-slate-200 py-2 dark:border-slate-700">Export backup</button>
+        <label class="cursor-pointer rounded-xl border border-slate-200 py-2 text-center dark:border-slate-700">Import…
+          <input id="vault-import" type="file" accept="application/json,.json" class="hidden"></label>
+        ${enc ? '<button data-vact="decrypt" class="rounded-xl border border-slate-200 py-2 dark:border-slate-700">Remove encryption</button>' : '<span></span>'}
+        <button data-vact="wipe" class="rounded-xl border border-red-300 py-2 text-red-600 dark:border-red-800">Wipe vault</button>
+      </div>
+      <p class="text-xs text-slate-500">Import accepts a JobRadar backup or the <code>profile.json</code> from the Python version.</p>
+    </section>`;
+}
+
+function findField(secId, fieldId) {
+  const sec = vault.sections.find(s => s.id === secId);
+  return [sec, sec?.fields.find(f => f.id === fieldId)];
+}
+
+$('#view-vault').addEventListener('click', async e => {
+  const b = e.target.closest('[data-vact]');
+  if (!b || !vault && b.dataset.vact !== 'lock') return;
+  const act = b.dataset.vact, secId = b.dataset.sec || b.closest('[data-sec]')?.dataset.sec;
+  if (act === 'copy') {
+    e.preventDefault();
+    const [, f] = findField(secId, b.dataset.field || b.closest('[data-field]')?.dataset.field);
+    if (f) copyText(f.value, `${f.label} copied`);
+  } else if (act === 'copysec') {
+    e.preventDefault();
+    const sec = vault.sections.find(s => s.id === secId);
+    copyText(sec.fields.map(f => `${f.label}: ${f.value}`).join('\n'), `${sec.title} copied`);
+  } else if (act === 'toggleedit') { vaultEdit = !vaultEdit; renderVault(); }
+  else if (act === 'lock') { vaultLock(); renderVault(); }
+  else if (act === 'addfield') {
+    vault.sections.find(s => s.id === secId).fields.push({ id: uid(), label: 'New field', value: '' });
+    vault.sections.find(s => s.id === secId).open = true;
+    await vaultSave(); renderVault();
+  } else if (act === 'delfield') {
+    const sec = vault.sections.find(s => s.id === secId);
+    sec.fields = sec.fields.filter(f => f.id !== b.closest('[data-field]').dataset.field);
+    await vaultSave(); renderVault();
+  } else if (act === 'addsec') {
+    vault.sections.push({ id: uid(), title: 'New section', open: true, fields: [{ id: uid(), label: 'Label', value: '' }] });
+    await vaultSave(); renderVault();
+  } else if (act === 'delsec') {
+    if (!confirm('Delete this section and its fields?')) return;
+    vault.sections = vault.sections.filter(s => s.id !== secId);
+    await vaultSave(); renderVault();
+  } else if (act === 'export') {
+    const data = vaultEncrypted()
+      ? { type: 'jobradar-vault', encrypted: true, ...store.get(K.vaultEnc) }
+      : { type: 'jobradar-vault', encrypted: false, vault };
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+    a.download = `jobradar-vault-${todayISO()}.json`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast(vaultEncrypted() ? 'Encrypted backup saved' : 'Backup saved (unencrypted)');
+  } else if (act === 'decrypt') {
+    if (!confirm('Store the vault unencrypted on this phone?')) return;
+    vaultKey = null; vaultSalt = null; store.del(K.vaultEnc); await vaultSave(); renderVault(); toast('Encryption removed');
+  } else if (act === 'wipe') {
+    if (!confirm('Erase all vault data on this phone? Export a backup first.')) return;
+    store.del(K.vault); store.del(K.vaultEnc); vaultKey = null; vaultSalt = null; vault = freshVault(); await vaultSave(); renderVault(); toast('Vault reset');
+  }
+});
+
+$('#view-vault').addEventListener('toggle', e => {
+  const box = e.target.closest?.('[data-secbox]');
+  if (!box || !vault || vaultFilter) return;
+  const sec = vault.sections.find(s => s.id === box.dataset.secbox);
+  if (sec) { sec.open = box.open; vaultSave(); }
+}, true);
+
+let vaultInputTimer;
+$('#view-vault').addEventListener('input', e => {
+  if (e.target.id === 'vault-search') {
+    vaultFilter = e.target.value;
+    const pos = e.target.selectionStart;
+    renderVault();
+    const s = $('#vault-search'); s.focus(); s.setSelectionRange(pos, pos);
+    return;
+  }
+  if (!vault) return;
+  if (e.target.dataset.sectitle) {
+    vault.sections.find(s => s.id === e.target.dataset.sectitle).title = e.target.value;
+  } else if (e.target.dataset.in) {
+    const row = e.target.closest('[data-field]');
+    const [, f] = findField(row.dataset.sec, row.dataset.field);
+    if (f) f[e.target.dataset.in] = e.target.value;
+  } else return;
+  clearTimeout(vaultInputTimer);
+  vaultInputTimer = setTimeout(vaultSave, 400);
+});
+// summary elements swallow space/enter in inputs; stop toggle while editing titles
+$('#view-vault').addEventListener('keydown', e => { if (e.target.dataset?.sectitle && (e.key === ' ' || e.key === 'Enter')) e.stopPropagation(); });
+$('#view-vault').addEventListener('click', e => { if (e.target.dataset?.sectitle) e.preventDefault(); }, true);
+
+$('#view-vault').addEventListener('submit', async e => {
+  if (e.target.id !== 'pass-form') return;
+  e.preventDefault();
+  const pass = $('#new-pass').value;
+  if (pass.length < 8) return toast('Use at least 8 characters');
+  await vaultSetPassphrase(pass);
+  renderVault();
+  toast('Vault encrypted');
+});
+
+$('#view-vault').addEventListener('change', async e => {
+  if (e.target.id !== 'vault-import' || !e.target.files[0]) return;
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    let imported;
+    if (data.type === 'jobradar-vault' && data.encrypted) {
+      const pass = prompt('Passphrase for this backup:');
+      if (!pass) return;
+      const key = await deriveKey(pass, unb64(data.salt));
+      try { imported = await decryptJSON(data, key); } catch { throw new Error('Wrong passphrase for backup'); }
+    } else if (data.type === 'jobradar-vault') {
+      imported = data.vault;
+    } else {
+      imported = profileToVault(data);
+    }
+    if (!imported?.sections?.length) throw new Error('No vault data found in file');
+    if (!confirm(`Replace the current vault with ${imported.sections.length} imported sections?`)) return;
+    vault = imported;
+    await vaultSave(); renderVault(); toast('Imported');
+  } catch (err) {
+    toast(err.message || 'Import failed');
+  } finally {
+    e.target.value = '';
+  }
+});
+
+/* =====================================================================
+   SETTINGS
+   ===================================================================== */
+let gh = Object.assign({ owner: '', repo: '', branch: 'main', token: '' }, store.get(K.gh, {}));
+if (!gh.owner && location.hostname.endsWith('.github.io')) {
+  gh.owner = location.hostname.split('.')[0];
+  gh.repo = location.pathname.split('/').filter(Boolean)[0] || `${gh.owner}.github.io`;
+}
+
+const card = (title, body, sub = '') => `
+  <section class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+    <h2 class="font-semibold">${title}</h2>${sub ? `<p class="mt-1 text-xs text-slate-500">${sub}</p>` : ''}
+    <div class="mt-3 space-y-3">${body}</div>
+  </section>`;
+const ta = (id, label, list, rows = 4) => `
+  <label class="block text-sm font-medium">${label}
+    <textarea id="${id}" rows="${rows}" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs dark:border-slate-700">${esc((list || []).join('\n'))}</textarea>
+  </label>`;
+const toggle = (id, label, checked, extra = '') => `
+  <label class="flex items-center gap-3 text-sm">
+    <input type="checkbox" id="${id}" ${checked ? 'checked' : ''} class="h-5 w-5 shrink-0 accent-indigo-600">
+    <span class="min-w-0 flex-1">${label}</span>${extra}
+  </label>`;
+const btn = (act, label, primary = false) => `<button data-sact="${act}" class="rounded-xl px-3 py-2 text-sm font-semibold ${primary
+  ? 'bg-indigo-600 text-white active:bg-indigo-700' : 'border border-slate-200 dark:border-slate-700'}">${label}</button>`;
+
+function renderSettings() {
+  const srcOn = cfg('sources_enabled') || {}, secOn = cfg('sectors_enabled') || {};
+  const health = s => {
+    if (s.enabled === false) return '<span class="text-xs text-slate-400">off</span>';
+    if (s.ok === false) return `<span class="text-xs text-red-600" title="${esc(s.error)}">failed</span>`;
+    if (s.ok) return `<span class="text-xs text-emerald-600">${s.items} items</span>`;
+    return '<span class="text-xs text-slate-400">–</span>';
+  };
+  const failedList = sourceList().filter(s => s.ok === false).map(s => `<li><b>${esc(s.name)}</b>: ${esc(s.error)}</li>`).join('');
+  const pushState = !('PushManager' in window) ? 'Not supported in this browser'
+    : Notification.permission === 'denied' ? 'Blocked: allow notifications for this site in Chrome settings'
+    : Notification.permission === 'granted' ? 'Permission granted' : 'Not enabled yet';
+
+  $('#view-settings').innerHTML =
+    card('Filters', `
+      ${ta('f-roles', 'Role keywords (one per line)', cfg('role_keywords'), 6)}
+      ${ta('f-excl', 'Exclude if the title contains', cfg('exclude_title_keywords'))}
+      ${ta('f-noise', 'Non-target posts (excluded unless a role keyword also matches)', cfg('non_target_post_keywords'), 3)}
+      ${ta('f-branch', 'My branch aliases', cfg('my_branch_aliases'), 3)}
+      ${ta('f-other', 'Other disciplines (posts limited to these are skipped)', cfg('other_disciplines'), 3)}
+      <label class="flex items-center justify-between text-sm font-medium">Max experience required (years)
+        <input id="f-exp" type="number" min="0" max="30" value="${esc(cfg('max_experience_years'))}" class="w-20 rounded-xl border border-slate-200 bg-transparent px-3 py-1.5 text-right dark:border-slate-700"></label>
+      ${toggle('f-hideexp', 'Hide jobs whose last date has passed', settings.hideExpired)}
+      <div class="flex flex-wrap gap-2">${btn('savefilters', 'Save filters', true)}${btn('resetfilters', 'Reset to backend defaults')}</div>`,
+      'Applied instantly to this phone. They can only narrow the feed; to widen what the scraper collects or alerts on, use Sync to backend.') +
+
+    card('Sources', `
+      <div class="grid grid-cols-2 gap-2">
+        ${toggle('sec-Govt', 'Government', secOn.Govt !== false)}${toggle('sec-Private', 'Private', secOn.Private !== false)}
+      </div>
+      <div class="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+        ${sourceList().map(s => toggle('src-' + s.id, esc(s.name), srcOn[s.id] !== false, health(s))).join('')}
+      </div>
+      ${failedList ? `<ul class="list-disc space-y-1 rounded-xl bg-red-50 p-3 pl-6 text-xs text-red-800 dark:bg-red-950 dark:text-red-200">${failedList}</ul>` : ''}
+      ${ta('f-li', 'LinkedIn search keywords (max 8; each one is a request)', cfg('linkedin_keywords'), 4)}
+      ${ta('f-rss', 'Extra RSS feeds (e.g. Google Alerts → RSS)', cfg('custom_rss'), 2)}
+      <div class="flex flex-wrap gap-2">${btn('savesources', 'Save sources', true)}</div>`,
+      `Health is from the last scraper run (${esc(timeAgo(feed?.generated_at))}). LinkedIn often blocks cloud servers.`) +
+
+    card('Notifications', `
+      <p class="text-sm">Status: <b>${esc(pushState)}</b></p>
+      <label class="block text-sm font-medium">VAPID public key
+        <input id="n-vapid" value="${esc(settings.vapidKey)}" placeholder="Filled from the feed once the secret exists" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs dark:border-slate-700"></label>
+      <div class="flex flex-wrap gap-2">${btn('enablepush', 'Enable on this phone', true)}${btn('testlocal', 'Test notification')}</div>
+      <div id="sub-box" hidden>
+        <p class="text-xs text-slate-500">Copy this and save it as the GitHub secret <code>WEB_PUSH_SUBSCRIPTIONS</code>. Repeat if you reinstall the app or clear site data.</p>
+        <textarea id="sub-json" readonly rows="4" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-[11px] dark:border-slate-700"></textarea>
+        ${btn('copysub', 'Copy subscription', true)}
+      </div>`,
+      'Web Push wakes your phone even when the app is closed. Telegram is used as a fallback if configured on the backend.') +
+
+    card('Sync to backend (GitHub)', `
+      <div class="grid grid-cols-2 gap-2">
+        <label class="text-sm font-medium">Owner<input id="g-owner" value="${esc(gh.owner)}" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700"></label>
+        <label class="text-sm font-medium">Repo<input id="g-repo" value="${esc(gh.repo)}" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700"></label>
+      </div>
+      <label class="block text-sm font-medium">Branch<input id="g-branch" value="${esc(gh.branch)}" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700"></label>
+      <label class="block text-sm font-medium">Fine-grained token
+        <input id="g-token" type="password" value="${esc(gh.token)}" placeholder="github_pat_…" autocomplete="off" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs dark:border-slate-700"></label>
+      <p class="text-xs text-slate-500">Create it for <b>this repo only</b> with Contents: read/write and Actions: read/write, and give it an expiry date. It is stored on this phone in plain text.</p>
+      <div class="flex flex-wrap gap-2">${btn('savegh', 'Save')}${btn('pushsettings', 'Sync filters & sources', true)}${btn('runnow', 'Run scraper now')}</div>
+      <p id="gh-result" class="text-xs"></p>`,
+      'Commits config/settings.json to your repo, which triggers a scraper run with your new settings (about 2–4 minutes).') +
+
+    card('App', `
+      <label class="block text-sm font-medium">Feed URL
+        <input id="a-feed" value="${esc(settings.feedUrl)}" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs dark:border-slate-700"></label>
+      <div class="flex flex-wrap gap-2">${btn('savefeed', 'Save')}${btn('checkupdate', 'Check for app update')}${btn('clearcache', 'Clear offline cache')}</div>
+      <p class="text-xs text-slate-500">JobRadar ${APP_VERSION} · feed ${esc(feed ? feed.jobs.length + ' jobs' : 'not loaded')} · data on this device only</p>`);
+}
+
+function saveGhFromForm() {
+  gh = { owner: $('#g-owner').value.trim(), repo: $('#g-repo').value.trim(),
+         branch: $('#g-branch').value.trim() || 'main', token: $('#g-token').value.trim() };
+  store.set(K.gh, gh);
+}
+
+async function ghApi(path, opts = {}) {
+  if (!gh.owner || !gh.repo || !gh.token) throw new Error('Fill owner, repo and token first');
+  const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}${path}`, {
+    ...opts,
+    headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${gh.token}`,
+      'X-GitHub-Api-Version': '2022-11-28', ...(opts.body ? { 'Content-Type': 'application/json' } : {}) }
+  });
+  if (res.status === 401) throw new Error('Token rejected (expired or wrong)');
+  if (res.status === 403) throw new Error('Token lacks permission for this action');
+  return res;
+}
+
+function utf8b64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+async function pushSettings() {
+  const path = '/contents/config/settings.json';
+  const get = await ghApi(`${path}?ref=${encodeURIComponent(gh.branch)}`);
+  let sha;
+  if (get.ok) sha = (await get.json()).sha;
+  else if (get.status !== 404) throw new Error(`Could not read settings (HTTP ${get.status})`);
+  const body = { _comment: 'Written by the JobRadar app. Overrides backend/config.json.', ...settings.overrides };
+  const put = await ghApi(path, { method: 'PUT', body: JSON.stringify({
+    message: 'settings: update from JobRadar app', branch: gh.branch, sha,
+    content: utf8b64(JSON.stringify(body, null, 2) + '\n') }) });
+  if (put.status === 404) throw new Error('Repo not found, or the token has no access to it');
+  if (!put.ok) throw new Error(`Commit failed (HTTP ${put.status})`);
+}
+
+async function runScraper() {
+  const res = await ghApi('/actions/workflows/scraper.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: gh.branch }) });
+  if (res.status === 404) throw new Error('Workflow scraper.yml not found (or no Actions permission)');
+  if (res.status !== 204) throw new Error(`Dispatch failed (HTTP ${res.status})`);
+}
+
+const b64uToBytes = s => { const p = '='.repeat((4 - s.length % 4) % 4); return unb64((s + p).replace(/-/g, '+').replace(/_/g, '/')); };
+
+async function enablePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('Push is not supported here. Use Chrome on Android.');
+  const key = $('#n-vapid').value.trim() || settings.vapidKey;
+  if (!key) throw new Error('No VAPID public key yet. Add the VAPID secrets, run the scraper once, then refresh.');
+  settings.vapidKey = key; saveSettings();
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('Notification permission was not granted');
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  const want = b64uToBytes(key);
+  if (sub) {
+    const have = new Uint8Array(sub.options.applicationServerKey || []);
+    if (have.length !== want.length || have.some((v, i) => v !== want[i])) { await sub.unsubscribe(); sub = null; }
+  }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
+  $('#sub-box').hidden = false;
+  $('#sub-json').value = JSON.stringify(sub);
+}
+
+$('#view-settings').addEventListener('change', e => {
+  const id = e.target.id || '';
+  if (id.startsWith('src-')) {
+    settings.overrides.sources_enabled = { ...(cfg('sources_enabled') || {}), [id.slice(4)]: e.target.checked };
+  } else if (id.startsWith('sec-')) {
+    settings.overrides.sectors_enabled = { ...(cfg('sectors_enabled') || {}), [id.slice(4)]: e.target.checked };
+  } else if (id === 'f-hideexp') {
+    settings.hideExpired = e.target.checked;
+  } else return;
+  saveSettings(); renderJobs();
+});
+
+$('#view-settings').addEventListener('click', async e => {
+  const b = e.target.closest('[data-sact]');
+  if (!b) return;
+  const act = b.dataset.sact, out = $('#gh-result');
+  try {
+    if (act === 'savefilters') {
+      Object.assign(settings.overrides, {
+        role_keywords: lines($('#f-roles')), exclude_title_keywords: lines($('#f-excl')),
+        non_target_post_keywords: lines($('#f-noise')), my_branch_aliases: lines($('#f-branch')),
+        other_disciplines: lines($('#f-other')),
+        max_experience_years: Math.max(0, Math.min(30, parseInt($('#f-exp').value, 10) || 0)) });
+      kwCache.clear(); saveSettings(); renderJobs(); toast('Filters saved');
+    } else if (act === 'resetfilters') {
+      if (!confirm('Use the backend defaults again (on this phone)?')) return;
+      settings.overrides = {}; saveSettings(); renderSettings(); renderJobs(); toast('Reset');
+    } else if (act === 'savesources') {
+      settings.overrides.linkedin_keywords = lines($('#f-li')).slice(0, 8);
+      settings.overrides.custom_rss = lines($('#f-rss')).filter(u => /^https?:\/\//.test(u));
+      saveSettings(); renderSettings(); toast('Sources saved. Sync to apply on the backend.');
+    } else if (act === 'enablepush') {
+      b.disabled = true; await enablePush(); toast('Subscribed. Now copy it into GitHub.');
+    } else if (act === 'testlocal') {
+      if (Notification.permission !== 'granted') throw new Error('Enable notifications first');
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification('JobRadar', { body: 'Notifications work on this phone.', icon: './icons/icon-192.png', badge: './icons/badge-96.png', tag: 'local-test' });
+    } else if (act === 'copysub') {
+      copyText($('#sub-json').value, 'Subscription copied');
+    } else if (act === 'savegh') {
+      saveGhFromForm(); toast('Saved');
+    } else if (act === 'pushsettings') {
+      saveGhFromForm(); out.textContent = 'Committing…'; out.className = 'text-xs text-slate-500';
+      await pushSettings();
+      out.textContent = 'Synced. A scraper run has started; refresh the feed in a few minutes.'; out.className = 'text-xs text-emerald-600';
+    } else if (act === 'runnow') {
+      saveGhFromForm(); out.textContent = 'Starting…'; out.className = 'text-xs text-slate-500';
+      await runScraper();
+      out.textContent = 'Scraper started. Refresh the feed in 2–4 minutes.'; out.className = 'text-xs text-emerald-600';
+    } else if (act === 'savefeed') {
+      settings.feedUrl = $('#a-feed').value.trim() || './data/jobs.json'; saveSettings(); loadFeed(true);
+    } else if (act === 'checkupdate') {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (!reg) throw new Error('Service worker not registered');
+      await reg.update(); toast(reg.waiting || reg.installing ? 'Update found' : 'You have the latest version');
+    } else if (act === 'clearcache') {
+      for (const k of await caches.keys()) await caches.delete(k);
+      toast('Offline cache cleared');
+    }
+  } catch (err) {
+    if (out && ['pushsettings', 'runnow'].includes(act)) { out.textContent = err.message; out.className = 'text-xs text-red-600'; }
+    else toast(err.message || String(err));
+  } finally {
+    b.disabled = false;
+  }
+});
+
+/* =====================================================================
+   NAVIGATION, INSTALL, SERVICE WORKER
+   ===================================================================== */
+function showTab(tab) {
+  currentTab = tab;
+  for (const t of ['jobs', 'vault', 'settings']) $('#view-' + t).hidden = t !== tab;
+  $$('.tab-btn').forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('text-indigo-600', on); b.classList.toggle('dark:text-indigo-400', on);
+    b.classList.toggle('text-slate-500', !on); b.classList.toggle('dark:text-slate-400', !on);
+  });
+  $('#hdr-title').textContent = { jobs: 'Jobs', vault: 'Form Vault', settings: 'Settings' }[tab];
+  $('#btn-refresh').hidden = tab !== 'jobs';
+  if (tab === 'vault') renderVault();
+  if (tab === 'settings') renderSettings();
+  if (tab === 'jobs') renderJobs();
+  const url = new URL(location.href);
+  url.searchParams.set('tab', tab); url.searchParams.delete('new');
+  history.replaceState(null, '', url);
+  window.scrollTo(0, 0);
+}
+$$('.tab-btn').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#btn-install').hidden = false; });
+$('#btn-install').addEventListener('click', async () => {
+  if (!installEvt) return;
+  installEvt.prompt();
+  await installEvt.userChoice.catch(() => {});
+  installEvt = null; $('#btn-install').hidden = true;
+});
+window.addEventListener('appinstalled', () => { $('#btn-install').hidden = true; toast('Installed'); });
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').then(reg => {
+    const offer = w => { $('#update-banner').hidden = false; $('#btn-update').onclick = () => w.postMessage({ type: 'SKIP_WAITING' }); };
+    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); });
+    });
+  }).catch(err => console.warn('SW registration failed', err));
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloading) { reloading = true; location.reload(); } });
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'OPEN_TAB') showTab(e.data.tab || 'jobs'); });
+}
+
+/* ---------- boot ---------- */
+(async function boot() {
+  vaultInit();
+  const params = new URLSearchParams(location.search);
+  showTab(['jobs', 'vault', 'settings'].includes(params.get('tab')) ? params.get('tab') : 'jobs');
+  await loadFeed();
+  if (feed?.generated_at) store.set(K.lastSeen, feed.generated_at);  // NEW badges show this session only
+  const target = location.hash.startsWith('#job-') && document.getElementById(location.hash.slice(1));
+  if (target) { target.scrollIntoView({ block: 'center' }); target.classList.add('flash'); }
+})();
+</script>
+</body>
+</html>
