@@ -20,29 +20,46 @@
     "qa", "qa engineer", "quality assurance", "test engineer", "software tester", "sdet", "automation tester",
     "technical support", "tech support", "support engineer", "application support",
     "systems analyst", "system analyst", "it analyst",
-    "scientist b", "scientist 'b'", "scientist-b", "scientist/engineer", "scientist / engineer",
-    "scientist", "scientific officer", "it officer", "specialist officer", "technical officer"
+    "scientist b", "scientist 'b'", "scientist-b", "scientist 'sc'", "scientist sc",
+    "scientist/engineer", "scientist / engineer", "scientist/engineer 'sc'", "scientist/engineers",
+    "scientific officer", "it officer", "specialist officer", "technical officer"
   ],
   "tech_keywords": [
     "computer science", "information technology", "cse", "software", "python", "java", "c++",
     "javascript", "sql", "selenium", "testing", "linux", "networking", "cloud", "aws", "api"
   ],
-  "my_branch_aliases": ["computer science", "computer", "cse", "information technology", "software", "i.t."],
+  "my_branch_aliases": ["computer science", "computer", "cse", "information technology", "software", "i.t.",
+                        "it officer", "programmer"],
   "other_disciplines": [
     "civil", "mechanical", "electrical", "chemical", "metallurgy", "metallurgical", "aeronautical",
     "aerospace", "architecture", "refrigeration", "naval", "production", "mining", "textile",
-    "agricultural", "biotechnology", "physics", "chemistry", "mathematics", "geology", "medical"
+    "agricultural", "agriculture", "horticulture", "sericulture", "agronomy", "entomology", "plant pathology",
+    "soil science", "forestry", "fisheries", "dairy", "food technology", "veterinary", "animal husbandry",
+    "biotechnology", "botany", "zoology", "physics", "chemistry", "mathematics", "statistics", "geology",
+    "geography", "economics", "commerce", "law", "psychology", "sociology", "history", "hindi",
+    "library science", "fine arts", "music", "physical education",
+    "medical", "medicine", "dental", "ayurveda", "ayurvedic", "ayush", "homoeopathy", "homeopathy", "unani",
+    "siddha", "pharmacy", "pharmaceutical", "nursing", "pathology", "radiology", "surgery", "anaesthesia",
+    "gynaecology", "paediatrics", "orthopaedics"
   ],
   "exclude_title_keywords": [
     "senior", "sr", "sr.", "lead", "principal", "staff engineer", "manager", "architect", "director",
     "head", "vp", "intern", "internship",
-    "answer key", "admit card", "result", "results", "response sheet", "selection panel",
-    "shortlisted", "short-listed", "screened", "schedule of interview", "interview schedule",
-    "call letter", "merit list", "syllabus", "cut off", "cutoff", "exam date", "exam pattern"
+    "answer key", "admit card", "hall ticket", "result", "results", "response sheet", "selection panel",
+    "shortlisted", "short-listed", "shortlist", "short list", "screened", "schedule of interview",
+    "interview schedule", "interview date", "call letter", "merit list", "syllabus", "cut off", "cutoff",
+    "exam date", "exam pattern", "exam city", "city intimation", "mock test", "skill test",
+    "eligible/ineligible", "eligible / ineligible", "ineligible", "eligible list", "eligibility list",
+    "list of eligible", "list of candidates", "provisional list", "final list", "select list", "selection list",
+    "selected candidates", "document verification", "dv schedule", "objection", "postponed", "rescheduled"
   ],
   "non_target_post_keywords": [
     "driver", "cook", "fireman", "nurse", "medical officer", "pharmacist", "teacher",
     "rajbhasha", "translation officer", "stenographer", "accounts officer", "legal", "registrar",
-    "junior research fellow", "jrf", "technician", "draughtsman", "multi-tasking", "upper division clerk"
+    "junior research fellow", "senior research fellow", "research fellow", "jrf", "srf",
+    "research scientist", "research associate", "project associate", "project scientist",
+    "technician", "draughtsman", "multi-tasking", "upper division clerk",
+    "dental surgeon", "physician", "surgeon", "doctor", "specialist grade", "nursing officer",
+    "staff nurse", "veterinary officer", "assistant professor", "associate professor", "professor", "lecturer"
   ]
 }
