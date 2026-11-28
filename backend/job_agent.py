@@ -74,6 +74,7 @@ REQUEST_DELAY_SEC = 2.0           # between requests inside one source (pages, d
 SOURCE_DELAY_RANGE = (3.0, 7.0)   # random pause between sources, so runners don't hit feeds in a burst
 MAX_429_RETRIES = 3               # exponential backoff on HTTP 429 before giving up on a request
 MAX_429_WAIT = 90
+BACKOFF_BUDGET_SEC = 240          # total 429 sleeping per run (workflow timeout is 20 min)
 MAX_ENRICH_PER_RUN = 12
 MAX_DOWNLOAD_BYTES = 6_000_000
 MAX_DEEP_FETCH_PER_RUN = 18       # detail pages / notices fetched per run (new matches first, then backfill)
@@ -152,7 +153,7 @@ HOST_ORGS = {"isro.gov.in": "ISRO", "drdo.gov.in": "DRDO", "rac.gov.in": "DRDO (
              "upsc.gov.in": "UPSC", "ssc.gov.in": "SSC", "ibps.in": "IBPS", "powergrid.in": "POWERGRID", "nielit.gov.in": "NIELIT",
              "bel.co.in": "BEL", "beml.co.in": "BEML", "midhani-india.in": "MIDHANI", "brahmos.com": "BrahMos"}
 ORG_HINTS = ["ISRO", "DRDO", "RAC", "ADA", "DGQA", "HAL", "BDL", "BEML", "MIDHANI", "GRSE", "Mazagon Dock", "Goa Shipyard",
-             "Cochin Shipyard", "Indian Navy", "Indian Army", "Territorial Army", "Indian Air Force", "Coast Guard",
+             "Cochin Shipyard", "MDL", "Indian Navy", "Indian Army", "Territorial Army", "Indian Air Force", "Coast Guard",
              "CAPF", "AFCAT", "IAF", "INET", "TGC", "CDS", "Military Engineer Services", "MES", "BrahMos",
              "NIC", "NIELIT", "UPSC", "SSC", "IBPS", "SBI", "RBI", "NABARD", "SIDBI",
              "BEL", "BHEL", "ONGC", "NTPC", "IOCL", "GAIL", "HAL", "BARC", "CDAC", "C-DAC", "ECIL", "NPCIL",
@@ -162,7 +163,8 @@ ORG_HINTS = ["ISRO", "DRDO", "RAC", "ADA", "DGQA", "HAL", "BDL", "BEML", "MIDHAN
              "Punjab National Bank", "Union Bank", "Indian Bank"]
 # Exam/entry acronyms in headlines -> the organisation shown on the card.
 ORG_CANON = {"AFCAT": "Indian Air Force", "IAF": "Indian Air Force", "INET": "Indian Navy", "TGC": "Indian Army",
-             "CDS": "UPSC (CDS)", "CAPF": "UPSC (CAPF)", "MES": "Military Engineer Services"}
+             "CDS": "UPSC (CDS)", "CAPF": "UPSC (CAPF)", "MES": "Military Engineer Services",
+             "MDL": "Mazagon Dock"}
 
 
 # --------------------------------------------------------------------------- text utilities
@@ -234,8 +236,24 @@ _MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?"
 _DATE_NUM = re.compile(r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b")
 _DATE_DMY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?[\s-]+" + _MON + r"[\s,-]+(\d{4})\b", re.I)
 _DATE_MDY = re.compile(r"\b" + _MON + r"\s+(\d{1,2})(?:st|nd|rd|th)?\s*,?\s*(\d{4})\b", re.I)
-_DEADLINE_CTX = re.compile(r"(last\s+date|closing\s+date|end\s+date|apply\s+(?:by|before|till)|deadline|"
+_DEADLINE_CTX = re.compile(r"(last\s+date|closing\s+date|end\s+date|apply\s+(?:online\s+)?(?:by|before|till)|deadline|"
                            r"on\s+or\s+before|extended\s+(?:till|up\s*to|upto))", re.I)
+# Headlines often drop the year: "Apply Online by December 11", "last date 5th Jan".
+_DATE_NOYEAR = re.compile(r"^\W{0,3}(?:(\d{1,2})(?:st|nd|rd|th)?\s+" + _MON + r"|" + _MON + r"\s+(\d{1,2})(?:st|nd|rd|th)?)(?![\d,]*\s*\d{4})", re.I)
+
+
+def _yearless_deadline(after: str, today: date | None = None) -> date | None:
+    """Day + month right after a deadline phrase, no year. A date up to 60 days back is read as this year (so the job
+    correctly expires); further back it must mean next year ("by 5 Jan" read in December)."""
+    m = _DATE_NOYEAR.match(after)
+    if not m:
+        return None
+    day, mon = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+    today = today or date.today()
+    dt = _mk_date(today.year, _MONTHS[mon.lower()[:3]], int(day))
+    if dt and dt < today - timedelta(days=60):
+        dt = _mk_date(today.year + 1, dt.month, dt.day)
+    return dt
 
 
 def _mk_date(y: int, m: int, d: int) -> date | None:
@@ -263,6 +281,8 @@ def parse_dates(text: str) -> list[date]:
 def extract_deadline(text: str, row_mode: bool = False) -> date | None:
     candidates = [ds[0] for m in _DEADLINE_CTX.finditer(text)
                   if (ds := parse_dates(text[m.end(): m.end() + 90]))]
+    if not candidates:
+        candidates = [d for m in _DEADLINE_CTX.finditer(text) if (d := _yearless_deadline(text[m.end(): m.end() + 40]))]
     if candidates:
         return max(candidates)          # conservative: never expire a live job early
     if row_mode:
@@ -496,14 +516,21 @@ def backoff_wait(resp, attempt: int) -> float:
     return retry_after_seconds(resp) or min(MAX_429_WAIT, 5 * 2 ** attempt) + random.uniform(0, 3)
 
 
+_backoff_spent = 0.0   # seconds slept on 429s this run; capped so a host-wide block can't hit the 20-min job timeout
+
+
 def http_get(http: requests.Session, url: str, **kw) -> requests.Response:
-    """GET with exponential backoff on HTTP 429 (Too Many Requests); other errors raise immediately."""
+    """GET with exponential backoff on HTTP 429 (Too Many Requests); other errors raise immediately.
+    All 429 waits in one run share BACKOFF_BUDGET_SEC; once it is used up, a 429 fails at once."""
+    global _backoff_spent
     for attempt in range(MAX_429_RETRIES + 1):
         resp = http.get(url, timeout=HTTP_TIMEOUT, **kw)
-        if resp.status_code != 429 or attempt == MAX_429_RETRIES:
+        wait = backoff_wait(resp, attempt) if resp.status_code == 429 else 0
+        if (resp.status_code != 429 or attempt == MAX_429_RETRIES
+                or _backoff_spent + wait > BACKOFF_BUDGET_SEC):
             resp.raise_for_status()
             return resp
-        wait = backoff_wait(resp, attempt)
+        _backoff_spent += wait
         log.warning("HTTP 429 from %s - backing off %.0fs (retry %d/%d)",
                     urlsplit(url).netloc, wait, attempt + 1, MAX_429_RETRIES)
         time.sleep(wait)
@@ -511,8 +538,11 @@ def http_get(http: requests.Session, url: str, **kw) -> requests.Response:
 
 
 def is_rate_limited(exc: Exception) -> bool:
+    """Blocked, rate-limited or unreachable: worth trying the Google News fallback for a direct source."""
+    if isinstance(exc, (requests.Timeout, requests.ConnectionError)):
+        return True
     code = exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
-    return code in (403, 429, 503) or "HTTP 429" in str(exc)
+    return code in (403, 429, 502, 503, 504) or "HTTP 429" in str(exc)
 
 
 # --------------------------------------------------------------------------- fetchers
@@ -1246,6 +1276,8 @@ def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) 
             j["category"] = job_category(j.get("sector", ""), j.get("title", ""), j.get("org", ""), j.get("summary", ""), cfg)
             if not j.get("snippet"):
                 j["snippet"] = make_snippet(j.get("title", ""), j.get("summary", ""))
+            if not j.get("deadline") and (dl := extract_deadline(f"{j.get('title', '')} {j.get('summary', '')}")):
+                j["deadline"] = dl.isoformat()          # e.g. "Apply Online by December 11" in the headline
             keep.append(j)
         elif alive:
             dropped += 1

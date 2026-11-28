@@ -14,7 +14,8 @@
     "afcat", "air force common admission test", "ncc special entry", "ncc entry", "gate entry", "flying branch",
     "ground duty", "cds", "combined defence services", "tgc", "technical graduate course", "ssc tech",
     "ssc technical", "ssc (tech)", "short service commission", "territorial army", "inet", "indian navy entrance test",
-    "ssc executive", "ssc officer", "ssc it", "executive branch", "naval architect", "assistant commandant",
+    "ssc executive", "ssc officer", "ssc it", "executive branch", "technical branch", "ssc/pc", "pc technical",
+    "naval architect", "assistant commandant",
     "capf ac", "capf (ac)", "capf assistant commandant"
   ],
   "linkedin_keywords": [
@@ -36,7 +37,7 @@
     "ssc tech", "short service commission", "coast guard", "dgqa", "dgaqa", "cme", "military engineer services",
     "border roads", "ntro", "brahmos", "dpsu", "cair", "lrde", "dlrl",
     "cds", "combined defence services", "indian navy entrance test", "territorial army", "assistant commandant", "capf ac",
-    "ncc special entry", "naval architect", "mes"
+    "ncc special entry", "naval architect", "mes", "mdl", "mazagon dock"
   ],
   "custom_rss": [],
   "role_keywords": [
@@ -49,7 +50,7 @@
     "scientist b", "scientist 'b'", "scientist-b", "scientist 'sc'", "scientist sc",
     "scientist/engineer", "scientist / engineer", "scientist/engineer 'sc'", "scientist/engineers",
     "scientific officer", "it officer", "specialist officer", "technical officer",
-    "trainee engineer", "project engineer", "management trainee", "technical graduate course", "tgc", "afcat",
+    "trainee engineer", "probationary engineer", "project engineer", "management trainee", "technical graduate course", "tgc", "afcat",
     "ssc tech", "short service commission", "technical entry"
   ],
   "tech_keywords": [
