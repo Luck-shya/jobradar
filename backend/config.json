@@ -81,7 +81,9 @@
   ],
   "exclude_title_keywords": [
     "senior", "sr", "sr.", "lead", "principal", "staff engineer", "manager", "director",
-    "solution architect", "solutions architect", "software architect", "enterprise architect", "cloud architect",
+    "staff software", "staff backend", "staff frontend", "staff full stack", "staff data", "staff machine learning",
+    "staff ml", "staff security", "staff sde", "staff software development", "intermediate", "engineer 3", "engineer 4",
+    "developer 3", "mts 3", "smts", "solution architect", "solutions architect", "software architect", "enterprise architect", "cloud architect",
     "technical architect", "data architect",
     "head", "vp", "intern", "internship",
     "agniveer", "agnipath", "navik", "yantrik", "airmen", "group x", "group y", "constable", "soldier", "sailor",

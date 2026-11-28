@@ -307,6 +307,7 @@ _EXP_RE = [
     re.compile(r"(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|to)\s*\d{1,2}\s*)?\+?\s*(?:years?|yrs?)\.?\s*(?:of\s+)?"
                r"(?:[A-Za-z/+#.-]+\s+){0,3}?(?:experience|exp\b)", re.I),   # "3+ years of backend experience"
     re.compile(r"experience\s*(?:of|:|-)?\s*(?:minimum\s+|min\.?\s+|at\s+least\s+)?(\d{1,2})\s*\+?\s*(?:years?|yrs?)", re.I),
+    re.compile(r"(?<![\d.+])(\d{1,2})\s*\+\s*(?:years?|yrs?)\b", re.I),   # "8+ years of strong expertise in C++"
 ]
 
 
@@ -324,7 +325,9 @@ def detect_degree(text: str) -> tuple[str, list[str]]:
 
 
 def min_years_required(text: str) -> int | None:
-    years = [int(m.group(1)) for rx in _EXP_RE for m in rx.finditer(text)]
+    years = [int(m.group(1)) for i, rx in enumerate(_EXP_RE) for m in rx.finditer(text)
+             # the bare "N+ years" pattern must not read an age limit ("aged 21+ years") as experience
+             if i < 2 or not re.search(r"\bage|\bold\b|\bborn\b", text[max(0, m.start() - 30): m.end() + 10], re.I)]
     return min(years) if years else None
 
 
@@ -728,6 +731,11 @@ def fetch_ats(src: dict, http: requests.Session, cfg: dict) -> list[Job]:
     normal title rules, and only those get their description fetched (1 extra request each, Greenhouse)."""
     boards = cfg.get("ats_boards") or {}
     jobs, failures, tried = [], [], 0
+    max_exp = int(cfg.get("max_experience_years", 2))
+
+    def too_senior(text: str) -> bool:
+        yrs = min_years_required(text)
+        return yrs is not None and yrs > max_exp
 
     def keep(title: str, loc: str, posted: str) -> bool:
         # no age cut-off: a posting still on a company's board is still open (boards drop filled roles)
@@ -744,6 +752,8 @@ def fetch_ats(src: dict, http: requests.Session, cfg: dict) -> list[Job]:
                     continue
                 detail = http_get(http, f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs/{j['id']}").json()
                 text = html_to_text(detail.get("content", ""))
+                if too_senior(text):
+                    continue
                 jobs.append(Job(title=title, url=j.get("absolute_url", ""), org=name, sector="Private",
                                 source=f"Greenhouse: {name}", location=loc, posted=posted,
                                 deadline=(detail.get("application_deadline") or "")[:10],
@@ -769,6 +779,8 @@ def fetch_ats(src: dict, http: requests.Session, cfg: dict) -> list[Job]:
                     parts.append(f"{lst.get('text', '')}\n{html_to_text(lst.get('content', ''))}")
                 parts.append(j.get("additionalPlain", ""))
                 text = clean_multiline("\n\n".join(filter(None, parts)))
+                if too_senior(text):
+                    continue
                 jobs.append(Job(title=title, url=j.get("hostedUrl", ""), org=name, sector="Private",
                                 source=f"Lever: {name}", location=cats.get("location", "") or loc, posted=posted,
                                 description=text[:3000], jd=text[:JD_MAX_CHARS]))
@@ -1499,6 +1511,14 @@ def run(args: argparse.Namespace) -> int:
         deep["backfill_ok"], deep["backfill_failed"] = bf["ok"], bf["failed"]
     deep["searches"], deep["search_failed"], deep["search_status"] = searcher.used, searcher.failed, searcher.status
 
+    # re-check experience against stored full descriptions, so a rule fix (e.g. "7+ years of industry software
+    # engineering experience") also clears private jobs that are already in the feed
+    max_exp = int(cfg.get("max_experience_years", 2))
+    too_senior = {d.get("id") for d in old_feed if d.get("sector") == "Private"
+                  and (y := min_years_required(jd_map.get(d.get("id"), ""))) is not None and y > max_exp}
+    if too_senior:
+        log.info("Removed %d existing private jobs whose description asks for more than %d years", len(too_senior), max_exp)
+        old_feed = [d for d in old_feed if d.get("id") not in too_senior]
     feed = build_feed(old_feed, [j.to_feed(now_iso) for j in new_matches], status, cfg)
     live_ids = {j["id"] for j in feed["jobs"]}
     jd_map.update({j.uid: j.jd for j in new_matches if j.jd})
