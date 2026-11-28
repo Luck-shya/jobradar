@@ -53,18 +53,41 @@
   <ul id="job-list" class="mt-3 space-y-3 pb-6"></ul>
 </main>
 
+<!-- ======================= Resume ======================= -->
+<main id="view-resume" hidden class="mx-auto max-w-2xl space-y-4 px-4 pt-3 pb-6"></main>
+
 <!-- ======================= Vault ======================= -->
 <main id="view-vault" hidden class="mx-auto max-w-2xl px-4 pt-3 pb-6"></main>
+
+<!-- ======================= Tailor sheet (full-screen) ======================= -->
+<div id="sheet" hidden class="fixed inset-0 z-40 overflow-y-auto bg-slate-50 dark:bg-slate-950">
+  <div class="safe-top sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+    <div class="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
+      <button id="sheet-close" aria-label="Close" class="rounded-lg p-2 active:bg-slate-100 dark:active:bg-slate-800">
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="min-w-0 flex-1">
+        <p class="text-xs text-slate-500">Tailor resume for</p>
+        <h2 id="sheet-title" class="truncate text-sm font-semibold"></h2>
+      </div>
+    </div>
+  </div>
+  <div id="sheet-body" class="mx-auto max-w-2xl space-y-4 px-4 py-4 pb-24"></div>
+</div>
 
 <!-- ======================= Settings ======================= -->
 <main id="view-settings" hidden class="mx-auto max-w-2xl space-y-4 px-4 pt-3 pb-6"></main>
 
 <!-- ======================= Bottom nav ======================= -->
 <nav class="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
-  <div class="mx-auto grid max-w-2xl grid-cols-3">
+  <div class="mx-auto grid max-w-2xl grid-cols-4">
     <button data-tab="jobs" class="tab-btn flex flex-col items-center gap-0.5 py-2.5 text-xs font-medium">
       <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 13h18"/></svg>
       Jobs
+    </button>
+    <button data-tab="resume" class="tab-btn flex flex-col items-center gap-0.5 py-2.5 text-xs font-medium">
+      <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/></svg>
+      Resume
     </button>
     <button data-tab="vault" class="tab-btn flex flex-col items-center gap-0.5 py-2.5 text-xs font-medium">
       <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>
@@ -88,7 +111,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -164,16 +187,22 @@ const DEFAULT_SOURCES = [
 ];
 const FALLBACK_CFG = {
   max_experience_years: 2,
+  // Mirrors backend/config.json; only used until the first feed (which carries the live config) loads.
   role_keywords: ['software engineer', 'software developer', 'sde', 'sde-1', 'sde 1', 'junior software engineer',
     'associate software engineer', 'graduate engineer trainee', 'engineer trainee', 'developer', 'programmer',
     'qa', 'quality assurance', 'test engineer', 'sdet', 'technical support', 'support engineer',
-    'systems analyst', 'system analyst', 'scientist b', "scientist 'b'", 'scientist/engineer', 'scientist',
-    'scientific officer', 'it officer', 'specialist officer', 'technical officer'],
+    'systems analyst', 'system analyst', 'scientist b', "scientist 'b'", 'scientist-b', "scientist 'sc'",
+    'scientist/engineer', 'scientist / engineer', 'scientific officer', 'it officer', 'specialist officer', 'technical officer'],
   exclude_title_keywords: ['senior', 'sr', 'sr.', 'lead', 'principal', 'manager', 'architect', 'director', 'intern',
-    'answer key', 'admit card', 'result', 'results', 'response sheet', 'selection panel', 'shortlisted', 'merit list', 'syllabus'],
-  non_target_post_keywords: ['driver', 'cook', 'fireman', 'nurse', 'medical officer', 'teacher', 'stenographer', 'technician', 'jrf'],
-  my_branch_aliases: ['computer science', 'computer', 'cse', 'information technology', 'software'],
-  other_disciplines: ['civil', 'mechanical', 'electrical', 'chemical', 'aeronautical', 'architecture'],
+    'answer key', 'admit card', 'result', 'results', 'response sheet', 'selection panel', 'shortlisted', 'shortlist',
+    'merit list', 'syllabus', 'exam city', 'eligible/ineligible', 'ineligible', 'eligible list', 'list of candidates',
+    'provisional list', 'final list', 'document verification'],
+  non_target_post_keywords: ['driver', 'cook', 'fireman', 'nurse', 'medical officer', 'teacher', 'stenographer', 'technician',
+    'jrf', 'junior research fellow', 'research scientist', 'research associate', 'project scientist', 'dental surgeon',
+    'physician', 'surgeon', 'doctor', 'professor', 'lecturer'],
+  my_branch_aliases: ['computer science', 'computer', 'cse', 'information technology', 'software', 'it officer', 'programmer'],
+  other_disciplines: ['civil', 'mechanical', 'electrical', 'chemical', 'aeronautical', 'architecture', 'horticulture',
+    'agriculture', 'dental', 'ayurveda', 'ayush', 'homoeopathy', 'unani', 'veterinary', 'pharmacy', 'nursing', 'medical'],
   linkedin_keywords: ['Software Engineer fresher', 'SDE 1', 'Junior Software Engineer', 'QA Engineer', 'Technical Support Engineer', 'Systems Analyst'],
   custom_rss: [], sources_enabled: {}, sectors_enabled: { Govt: true, Private: true }
 };
@@ -238,9 +267,13 @@ function visibleJobs() {
     if (settings.hideExpired && j.deadline && j.deadline < today) return false;
     const t = normQuotes(j.title).toLowerCase();
     if (kwHit(t, excl)) return false;
-    const role = kwHit(t, roles) || (j.sector === 'Govt' && kwHit(normQuotes(j.title + ' ' + (j.summary || '')).toLowerCase(), roles));
-    if (!role && kwHit(t, noise)) return false;
-    return !!role;
+    const titleRole = kwHit(t, roles);
+    if (!titleRole && kwHit(t, noise)) return false;
+    const role = titleRole || (j.sector === 'Govt' && kwHit(normQuotes(j.title + ' ' + (j.summary || '')).toLowerCase(), roles));
+    if (!role) return false;
+    const others = (cfg('other_disciplines') || []).filter(k => kwRe(k).test(t));
+    if (others.length && !kwHit(t, cfg('my_branch_aliases'))) return false;   // e.g. "Scientist B (Horticulture)"
+    return true;
   });
 }
 
@@ -262,7 +295,9 @@ function jobCard(j) {
   const sectorCls = j.sector === 'Govt'
     ? 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300'
     : 'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300';
-  const degreeOk = /B\.Tech|Any graduate/.test(j.degree || '');
+  // Green only when the notice positively accepts B.Tech. "Diploma/ITI mentioned - check if B.Tech is
+  // accepted" also contains "B.Tech", which made it green before.
+  const degreeOk = /^(B\.Tech|Any graduate)/.test(j.degree || '');
   const degreeCls = degreeOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400';
   const applyLabel = j.is_news ? 'Read notice' : 'Apply';
   return `
@@ -284,7 +319,8 @@ function jobCard(j) {
       <button data-act="save" data-id="${esc(j.id)}" class="rounded-xl border py-2 font-medium ${st.saved ? 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'border-slate-200 dark:border-slate-700'}">${st.saved ? 'Saved' : 'Save'}</button>
       <button data-act="applied" data-id="${esc(j.id)}" class="rounded-xl border py-2 font-medium ${st.applied ? 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' : 'border-slate-200 dark:border-slate-700'}">${st.applied ? 'Applied ✓' : 'Applied'}</button>
     </div>
-    <div class="mt-2 flex justify-end gap-4 text-xs text-slate-500">
+    <div class="mt-2 flex items-center gap-4 text-xs text-slate-500">
+      <button data-act="tailor" data-id="${esc(j.id)}" class="mr-auto rounded-lg bg-indigo-50 px-3 py-1.5 font-semibold text-indigo-700 active:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300">Tailor resume</button>
       <button data-act="copylink" data-id="${esc(j.id)}">Copy link</button>
       <button data-act="hide" data-id="${esc(j.id)}">${st.hidden ? 'Unhide' : 'Hide'}</button>
     </div>
@@ -356,6 +392,7 @@ $('#job-list').addEventListener('click', e => {
   if (act === 'applied') setStatus(id, 'applied');
   if (act === 'hide') { setStatus(id, 'hidden'); toast((jobStatus[id] || {}).hidden ? 'Hidden' : 'Restored'); }
   if (act === 'copylink') { const j = feed.jobs.find(x => x.id === id); if (j) copyText(j.url, 'Link copied'); }
+  if (act === 'tailor') { const j = feed.jobs.find(x => x.id === id); if (j) openTailor(j); }
 });
 $('#feed-notice').addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (g) showTab(g.dataset.goto); });
 $('#btn-refresh').addEventListener('click', () => loadFeed(true));
@@ -364,17 +401,19 @@ $('#btn-refresh').addEventListener('click', () => loadFeed(true));
    VAULT  (localStorage, optionally AES-GCM encrypted with a passphrase)
    ===================================================================== */
 const VAULT_TEMPLATE = [
-  ['Personal', [['Full name', 'Lakshya YOUR_SURNAME'], ['Email', 'you@example.com'], ['Phone', '+91-98XXXXXX10'],
-    ['Date of birth', '14-05-2002'], ['Category', 'General'], ['PwBD', 'No'], ['Nationality', 'Indian'],
-    ['Current city', 'Jaipur, Rajasthan'], ['Permanent address', 'YOUR_ADDRESS'],
+  ['Personal', [['Full name', 'Lakshya YOUR_SURNAME'], ["Father's name", 'YOUR_FATHERS_NAME'], ["Mother's name", 'YOUR_MOTHERS_NAME'],
+    ['Email', 'you@example.com'], ['Phone', '+91-98XXXXXX10'], ['Date of birth', '14-05-2002'], ['Gender', 'Male'],
+    ['Category', 'General'], ['PwBD', 'No'], ['Nationality', 'Indian'],
+    ['Current city', 'Jaipur, Rajasthan'], ['State', 'Rajasthan'], ['PIN code', 'YOUR_PIN'], ['Permanent address', 'YOUR_ADDRESS'],
     ['LinkedIn', 'https://www.linkedin.com/in/your-handle'], ['GitHub', 'https://github.com/your-handle']]],
   ['Class 10', [['Board', 'CBSE'], ['School', 'Kendriya Vidyalaya No. 1, Jaipur'], ['Year', '2018'], ['Percentage', '91.2%'], ['Roll number', 'YOUR_10TH_ROLL']]],
   ['Class 12', [['Board', 'CBSE'], ['Stream', 'PCM + Computer Science'], ['Year', '2020'], ['Percentage', '88.4%'], ['Roll number', 'YOUR_12TH_ROLL']]],
   ['B.Tech', [['University', 'Rajasthan Technical University'], ['College', 'ABC Institute of Engineering & Technology'],
-    ['Branch', 'Computer Science & Engineering'], ['Duration', '2020 – 2024'], ['CGPA', '8.12 / 10'],
+    ['Branch', 'Computer Science & Engineering'], ['Duration', '2020 – 2024'], ['Passing year', '2024'], ['CGPA', '8.12 / 10'],
     ['Percentage equivalent', '77.1%'], ['University roll no.', 'YOUR_UNIV_ROLL'], ['Backlogs', '0 active, 0 history']]],
   ['GATE', [['Year / paper', '2025 / CS'], ['Score', '612'], ['AIR', '4210'], ['Registration no.', 'YOUR_GATE_REG'], ['Valid till', '31-03-2028']]],
-  ['Experience', [['Total experience', '1 year 4 months'],
+  ['Experience', [['Total experience', '1 year 4 months'], ['Current company', 'Sample Solutions LLP'],
+    ['Current designation', 'Associate Software Engineer'],
     ['Current role', 'Associate Software Engineer, Sample Solutions LLP (Aug 2024 – present)'],
     ['Previous role', 'Software Engineer Intern, Sample Tech Pvt. Ltd. (Jan – Jun 2024)'],
     ['Skills', 'Java, Python, SQL, Data Structures & Algorithms, Spring Boot, Selenium, Linux, Git, REST APIs'],
@@ -390,8 +429,58 @@ const VAULT_TEMPLATE = [
     ['Weakness', 'I over-test small changes; I now time-box this and rely on CI checks.'],
     ['Career goal', 'Grow into a backend/platform engineer owning a service end to end within 3 years.']]]
 ];
+const SAMPLE_RESUME = `# Lakshya YOUR_SURNAME
+Jaipur, Rajasthan · you@example.com · +91-98XXXXXX10 · linkedin.com/in/your-handle · github.com/your-handle
+
+## Summary
+B.Tech CSE graduate (2024, CGPA 8.12) with about a year of backend and test-automation experience in Java and Python.
+
+## Skills
+Languages: Java, Python, SQL, JavaScript
+Frameworks & tools: Spring Boot, REST APIs, Selenium, JUnit, Git, Linux, Docker
+Fundamentals: Data Structures & Algorithms, OOP, DBMS, Operating Systems, Computer Networks
+
+## Experience
+### Associate Software Engineer, Sample Solutions LLP (Aug 2024 – present)
+- REPLACE: Automated weekly SQL reporting with Python, cutting manual effort by N hours/week
+- REPLACE: Provided L2 support for a customer portal, resolving N production tickets
+### Software Engineer Intern, Sample Tech Pvt. Ltd. (Jan – Jun 2024)
+- REPLACE: Built REST APIs in Java/Spring Boot for a billing module backed by MySQL
+- REPLACE: Wrote JUnit tests raising module coverage from N% to N%
+
+## Projects
+- JobRadar: Python scraper on GitHub Actions with an installable PWA, Web Push alerts and an encrypted vault
+
+## Education
+- B.Tech, Computer Science & Engineering, Rajasthan Technical University (2020–2024), CGPA 8.12/10
+- Class XII (CBSE, 2020): 88.4% · Class X (CBSE, 2018): 91.2%
+
+## Certifications
+- NPTEL Programming in Java (Elite) · AWS Cloud Practitioner
+`;
+const freshExtras = () => ({ resume: { master: SAMPLE_RESUME, updated: '' }, tailored: {},
+  ai: { provider: 'none', model: '', key: '', baseUrl: '', redact: true } });
 const freshVault = () => ({ sections: VAULT_TEMPLATE.map(([title, fields], i) => ({
-  id: uid(), title, open: i === 0, fields: fields.map(([label, value]) => ({ id: uid(), label, value })) })) });
+  id: uid(), title, open: i === 0, fields: fields.map(([label, value]) => ({ id: uid(), label, value })) })), ...freshExtras() });
+// Vaults saved by v2.0 have no resume/AI blocks; add them without touching existing data.
+function upgradeVault(v) {
+  if (!v) return v;
+  const x = freshExtras();
+  v.resume ??= x.resume; v.tailored ??= x.tailored; v.ai ??= x.ai;
+  return v;
+}
+// Labels from the template that an older vault is missing (offered as a one-tap add for better autofill).
+function missingTemplateFields() {
+  if (!vault) return [];
+  const out = [];
+  for (const [title, fields] of VAULT_TEMPLATE) {
+    const sec = vault.sections.find(s => s.title.toLowerCase() === title.toLowerCase());
+    for (const [label] of fields) {
+      if (!sec || !sec.fields.some(f => f.label.toLowerCase() === label.toLowerCase())) out.push([title, label]);
+    }
+  }
+  return out;
+}
 
 let vault = null;            // decrypted data in memory (null = locked)
 let vaultKey = null;         // CryptoKey while unlocked (encrypted mode)
@@ -420,7 +509,7 @@ async function decryptJSON(enc, key) {
 const vaultEncrypted = () => !!store.get(K.vaultEnc, null);
 function vaultInit() {
   if (vaultEncrypted()) { vault = null; return; }
-  vault = store.get(K.vault, null) || freshVault();
+  vault = upgradeVault(store.get(K.vault, null)) || freshVault();
 }
 async function vaultSave() {
   if (!vault) return;
@@ -434,7 +523,7 @@ async function vaultSave() {
 async function vaultUnlock(pass) {
   const enc = store.get(K.vaultEnc, null);
   const key = await deriveKey(pass, unb64(enc.salt));
-  try { vault = await decryptJSON(enc, key); } catch { throw new Error('Wrong passphrase'); }
+  try { vault = upgradeVault(await decryptJSON(enc, key)); } catch { throw new Error('Wrong passphrase'); }
   vaultKey = key; vaultSalt = enc.salt;
 }
 async function vaultSetPassphrase(pass) {
@@ -450,6 +539,8 @@ document.addEventListener('visibilitychange', () => {
   if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS && vaultEncrypted() && vault) {
     vaultLock();
     if (currentTab === 'vault') renderVault();
+    if (currentTab === 'resume') renderResume();
+    if (!$('#sheet').hidden) renderTailor();
   }
   if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) loadFeed();
 });
@@ -507,28 +598,32 @@ function vaultField(sec, f) {
     </div>`;
 }
 
+/* Shared "vault locked" card, used by the Vault and Resume tabs and the tailoring sheet. */
+function renderUnlock(el, after, why = 'Enter your passphrase. It never leaves this phone.') {
+  el.innerHTML = `
+    <div class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <h2 class="text-lg font-semibold">Vault locked</h2>
+      <p class="mt-1 text-sm text-slate-500">${esc(why)}</p>
+      <form data-unlock class="mt-4 flex gap-2">
+        <input type="password" autocomplete="current-password" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-transparent px-3 py-2.5 dark:border-slate-700" placeholder="Passphrase">
+        <button class="rounded-xl bg-indigo-600 px-4 font-semibold text-white">Unlock</button>
+      </form>
+      <p data-unlock-err class="mt-2 text-sm text-red-600"></p>
+    </div>`;
+  const form = el.querySelector('[data-unlock]'), err = el.querySelector('[data-unlock-err]');
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    e.stopPropagation();
+    err.textContent = 'Unlocking…';
+    try { await vaultUnlock(form.querySelector('input').value); after(); }
+    catch (ex) { err.textContent = ex.message; }
+  });
+  setTimeout(() => form.querySelector('input')?.focus(), 50);
+}
+
 function renderVault() {
   const el = $('#view-vault');
-  if (!vault) {
-    el.innerHTML = `
-      <div class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <h2 class="text-lg font-semibold">Vault locked</h2>
-        <p class="mt-1 text-sm text-slate-500">Enter your passphrase. It never leaves this phone.</p>
-        <form id="unlock-form" class="mt-4 flex gap-2">
-          <input id="unlock-pass" type="password" autocomplete="current-password" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-transparent px-3 py-2.5 dark:border-slate-700" placeholder="Passphrase">
-          <button class="rounded-xl bg-indigo-600 px-4 font-semibold text-white">Unlock</button>
-        </form>
-        <p id="unlock-err" class="mt-2 text-sm text-red-600"></p>
-      </div>`;
-    $('#unlock-form').addEventListener('submit', async e => {
-      e.preventDefault();
-      $('#unlock-err').textContent = 'Unlocking…';
-      try { await vaultUnlock($('#unlock-pass').value); renderVault(); }
-      catch (err) { $('#unlock-err').textContent = err.message; }
-    });
-    setTimeout(() => $('#unlock-pass')?.focus(), 50);
-    return;
-  }
+  if (!vault) return renderUnlock(el, renderVault);
   const q = vaultFilter.toLowerCase();
   const secs = vault.sections.map(sec => {
     const fields = q ? sec.fields.filter(f => (f.label + ' ' + f.value).toLowerCase().includes(q)) : sec.fields;
@@ -549,6 +644,7 @@ function renderVault() {
   }).join('');
 
   const enc = vaultEncrypted();
+  const missing = missingTemplateFields();
   el.innerHTML = `
     <div class="flex items-center gap-2">
       <input id="vault-search" type="search" value="${esc(vaultFilter)}" placeholder="Find a field (e.g. roll, CGPA)"
@@ -561,6 +657,21 @@ function renderVault() {
     <p class="mt-3 text-xs text-slate-500">${vaultEdit ? 'Changes save automatically.' : 'Tap any value to copy it.'}</p>
     <div id="vault-sections" class="mt-2 space-y-3">${secs}</div>
     ${vaultEdit ? '<button data-vact="addsec" class="mt-3 w-full rounded-xl border border-dashed border-slate-300 py-3 text-sm font-medium dark:border-slate-700">+ Add section</button>' : ''}
+    ${missing.length ? `<button data-vact="addrec" class="mt-3 w-full rounded-xl border border-indigo-300 bg-indigo-50 py-3 text-sm font-medium text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
+      + Add ${missing.length} field${missing.length > 1 ? 's' : ''} that application forms often ask for (${esc(missing.slice(0, 3).map(m => m[1]).join(', '))}${missing.length > 3 ? '…' : ''})</button>` : ''}
+
+    <section class="mt-6 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <h2 class="font-semibold">Autofill on application sites</h2>
+      <p class="text-sm">${autofill.detected
+        ? `<span class="font-semibold text-emerald-600">Autofill userscript detected</span> in this browser (v${esc(autofill.version)}).`
+        : '<span class="font-semibold text-amber-600">No autofill userscript in this browser.</span>'}</p>
+      <p class="text-xs text-slate-500">Chrome on Android cannot run userscripts. Use desktop Chrome or Firefox for Android with Tampermonkey,
+        open JobRadar there, import your vault backup, then send it to the script. ${vaultEncrypted() ? 'It stays encrypted; the script asks for your passphrase when filling.' : 'Set a passphrase first, or the script stores your vault unencrypted.'}</p>
+      <div class="flex flex-wrap gap-2 text-sm">
+        <a href="./jobradar_autofill.user.js" target="_blank" rel="noopener" class="rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700">Install userscript</a>
+        <button data-vact="sendautofill" class="rounded-xl bg-indigo-600 px-3 py-2 font-semibold text-white">Send vault to autofill</button>
+      </div>
+    </section>
 
     <section class="mt-6 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
       <h2 class="font-semibold">Security & backup</h2>
@@ -610,6 +721,15 @@ $('#view-vault').addEventListener('click', async e => {
     const sec = vault.sections.find(s => s.id === secId);
     sec.fields = sec.fields.filter(f => f.id !== b.closest('[data-field]').dataset.field);
     await vaultSave(); renderVault();
+  } else if (act === 'addrec') {
+    for (const [title, label] of missingTemplateFields()) {
+      let sec = vault.sections.find(s => s.title.toLowerCase() === title.toLowerCase());
+      if (!sec) { sec = { id: uid(), title, open: false, fields: [] }; vault.sections.push(sec); }
+      sec.fields.push({ id: uid(), label, value: '' });
+    }
+    await vaultSave(); vaultEdit = true; renderVault(); toast('Added. Fill them in, then tap Done.');
+  } else if (act === 'sendautofill') {
+    await sendToAutofill();
   } else if (act === 'addsec') {
     vault.sections.push({ id: uid(), title: 'New section', open: true, fields: [{ id: uid(), label: 'Label', value: '' }] });
     await vaultSave(); renderVault();
@@ -693,7 +813,9 @@ $('#view-vault').addEventListener('change', async e => {
     }
     if (!imported?.sections?.length) throw new Error('No vault data found in file');
     if (!confirm(`Replace the current vault with ${imported.sections.length} imported sections?`)) return;
-    vault = imported;
+    // a profile.json import has no resume/AI blocks: keep the ones already on this phone
+    vault = upgradeVault({ ...imported, resume: imported.resume ?? vault?.resume,
+      tailored: imported.tailored ?? vault?.tailored, ai: imported.ai ?? vault?.ai });
     await vaultSave(); renderVault(); toast('Imported');
   } catch (err) {
     toast(err.message || 'Import failed');
@@ -701,6 +823,728 @@ $('#view-vault').addEventListener('change', async e => {
     e.target.value = '';
   }
 });
+
+/* =====================================================================
+   RESUME TAILORING
+   Local analysis is deterministic and never invents content: it finds JD
+   keywords, checks eligibility against vault facts, reorders your bullets
+   and writes a summary from facts you entered. Rewriting needs an AI
+   (your own key) or the "Copy AI prompt" button with any chat app.
+   ===================================================================== */
+const SKILL_DEFS = [
+  // [label, regex source, flags (default 'i')]
+  ['Java', '\\bJava\\b(?!\\s*Script)'], ['Python', '\\bPython\\b'], ['C++', 'C\\+\\+'], ['C#', '\\bC#|\\.NET\\b'],
+  ['C', '\\bC\\s*(?:programming|language)\\b|\\bC\\s*/\\s*C\\+\\+|\\bC,\\s*C\\+\\+'], ['JavaScript', '\\bJavaScript\\b|\\bJS\\b|ES6'],
+  ['TypeScript', '\\bTypeScript\\b'], ['Go', '\\bGolang\\b|\\bGo\\s*(?:lang|programming|language)\\b'], ['Kotlin', '\\bKotlin\\b'],
+  ['Swift', '\\bSwift\\b'], ['Rust', '\\bRust\\b'], ['Ruby', '\\bRuby\\b'], ['PHP', '\\bPHP\\b'], ['Scala', '\\bScala\\b'],
+  ['R', '\\bR\\s*(?:programming|language)\\b'], ['Bash/Shell', '\\bBash\\b|shell\\s*script'], ['SQL', '\\bSQL\\b', ''],
+  ['PL/SQL', 'PL\\s*/\\s*SQL'], ['HTML/CSS', '\\bHTML5?\\b|\\bCSS3?\\b'],
+  ['React', '\\bReact(?:\\.js|JS)?\\b(?!\\s*Native)'], ['Angular', '\\bAngular(?:JS)?\\b'], ['Vue', '\\bVue(?:\\.js)?\\b'],
+  ['Next.js', '\\bNext\\.?js\\b'], ['Node.js', '\\bNode(?:\\.js|JS)?\\b'], ['Express', '\\bExpress\\.?js\\b'],
+  ['Spring Boot', '\\bSpring\\s*Boot\\b'], ['Spring', '\\bSpring\\b(?!\\s*Boot)'], ['Hibernate', '\\bHibernate\\b|\\bJPA\\b'],
+  ['Django', '\\bDjango\\b'], ['Flask', '\\bFlask\\b'], ['FastAPI', '\\bFastAPI\\b'], ['REST APIs', '\\bREST(?:ful)?\\b|\\bAPIs?\\b', ''],
+  ['GraphQL', '\\bGraphQL\\b'], ['Microservices', 'micro-?services'], ['MySQL', '\\bMySQL\\b'], ['PostgreSQL', '\\bPostgre(?:SQL|s)\\b'],
+  ['Oracle DB', '\\bOracle\\b'], ['MongoDB', '\\bMongo(?:DB)?\\b'], ['Redis', '\\bRedis\\b'], ['Kafka', '\\bKafka\\b'],
+  ['RabbitMQ', '\\bRabbitMQ\\b'], ['Elasticsearch', '\\bElastic\\s*search\\b'], ['Spark', '\\bSpark\\b|PySpark'], ['Hadoop', '\\bHadoop\\b'],
+  ['Airflow', '\\bAirflow\\b'], ['Pandas', '\\bPandas\\b'], ['NumPy', '\\bNumPy\\b'], ['Power BI', 'Power\\s*BI'], ['Tableau', '\\bTableau\\b'],
+  ['Excel', '\\bExcel\\b'], ['ETL', '\\bETL\\b', ''], ['AWS', '\\bAWS\\b|Amazon Web Services'], ['Azure', '\\bAzure\\b'],
+  ['GCP', '\\bGCP\\b|Google Cloud'], ['Docker', '\\bDocker\\b'], ['Kubernetes', '\\bKubernetes\\b|\\bK8s\\b'], ['Terraform', '\\bTerraform\\b'],
+  ['Jenkins', '\\bJenkins\\b'], ['CI/CD', 'CI\\s*/\\s*CD|continuous integration'], ['GitHub Actions', 'GitHub Actions'], ['Ansible', '\\bAnsible\\b'],
+  ['Linux', '\\bLinux\\b|\\bUnix\\b'], ['Git', '\\bGit\\b(?!Hub|Lab)|\\bGitHub\\b|\\bGitLab\\b'], ['Maven/Gradle', '\\bMaven\\b|\\bGradle\\b'],
+  ['Selenium', '\\bSelenium\\b'], ['JUnit', '\\bJUnit\\b'], ['TestNG', '\\bTestNG\\b'], ['PyTest', '\\bPyTest\\b'], ['Cypress', '\\bCypress\\b'],
+  ['Playwright', '\\bPlaywright\\b'], ['Postman', '\\bPostman\\b'], ['JMeter', '\\bJMeter\\b'], ['Appium', '\\bAppium\\b'],
+  ['Cucumber/BDD', '\\bCucumber\\b|\\bBDD\\b'], ['Manual testing', 'manual\\s+testing'], ['Test automation', 'automation\\s+testing|test\\s+automation|automated\\s+tests?'],
+  ['API testing', 'API\\s+testing'], ['Regression testing', 'regression'], ['Performance testing', 'performance\\s+testing|load\\s+testing'],
+  ['Test cases', 'test\\s+cases?|test\\s+plans?'], ['JIRA', '\\bJIRA\\b'], ['SDLC/STLC', '\\bSDLC\\b|\\bSTLC\\b'], ['Agile/Scrum', '\\bAgile\\b|\\bScrum\\b'],
+  ['ITIL', '\\bITIL\\b'], ['ServiceNow', 'ServiceNow'], ['Active Directory', 'Active\\s+Directory'], ['Windows Server', 'Windows\\s+Server'],
+  ['Networking', '\\bnetworking\\b|TCP\\s*/\\s*IP|\\bDNS\\b|\\bDHCP\\b|computer\\s+networks?'], ['Troubleshooting', 'troubleshoot'],
+  ['Incident management', 'incident\\s+management|ticketing|L1\\s*/\\s*L2|L2\\s+support'], ['VMware', '\\bVMware\\b'],
+  ['Data structures & algorithms', 'data\\s+structures|algorithms|\\bDSA\\b'], ['OOP', '\\bOOPS?\\b|object[- ]oriented'],
+  ['DBMS', '\\bDBMS\\b|database\\s+management|\\bRDBMS\\b'], ['Operating systems', 'operating\\s+systems?'],
+  ['System design', 'system\\s+design|low[- ]level\\s+design|high[- ]level\\s+design'], ['Design patterns', 'design\\s+patterns'],
+  ['Multithreading', 'multi-?threading|concurrency'], ['Computer architecture', 'computer\\s+(?:organi[sz]ation|architecture)'],
+  ['Compiler design', 'compiler\\s+design'], ['Theory of computation', 'theory\\s+of\\s+computation|\\bTOC\\b'],
+  ['Machine learning', 'machine\\s+learning|\\bML\\b'], ['Deep learning', 'deep\\s+learning'], ['NLP', '\\bNLP\\b|natural\\s+language'],
+  ['TensorFlow', 'TensorFlow'], ['PyTorch', 'PyTorch'], ['scikit-learn', 'scikit|sklearn'], ['LLMs/GenAI', '\\bLLMs?\\b|generative\\s+AI|GenAI'],
+  ['Cyber security', 'cyber\\s*security|information\\s+security|network\\s+security'], ['Cryptography', 'cryptograph'],
+  ['Android', '\\bAndroid\\b'], ['iOS', '\\biOS\\b'], ['Flutter', '\\bFlutter\\b'], ['React Native', 'React\\s+Native'],
+];
+const SKILLS = SKILL_DEFS.map(([label, src, flags]) => [label, new RegExp(src, flags ?? 'i')]);
+const STOPWORDS = new Set(`about above after again against also among an and any are around as at be because been before being
+below between both but by can could did do does doing during each either etc for from further get had has have having
+here how if in into is it its itself just like more most must no nor not of off on once only or other our out over own
+same shall should so some such than that the their them then there these they this those through to too under until
+up upon very was we were what when where which while who whom why will with within without would you your yours
+role job candidate candidates position team work working company apply application required requirements requirement
+responsibilities responsibility preferred plus good strong ability skills skill knowledge experience years year using
+use used etc including include includes across well new also help across must should will able within per day days
+india location salary ctc lpa benefits opportunity opportunities looking join hiring hire employer equal post posts
+recruitment notification candidates selection eligible eligibility date last online official website`.split(/\s+/));
+
+const findSkills = text => new Set(SKILLS.filter(([, re]) => re.test(text)).map(([l]) => l));
+const firstNum = s => { const m = String(s || '').match(/\d+(?:\.\d+)?/); return m ? parseFloat(m[0]) : null; };
+
+function vaultValue(secRe, labRe) {
+  if (!vault) return '';
+  for (const s of vault.sections) {
+    if (secRe && !secRe.test(s.title)) continue;
+    for (const f of s.fields) if (labRe.test(f.label) && f.value && !/^YOUR_/.test(f.value)) return f.value.trim();
+  }
+  return '';
+}
+function parseExp(t) {
+  if (!t) return null;
+  const y = (t.match(/(\d+(?:\.\d+)?)\s*(?:years?|yrs?)/i) || [])[1], m = (t.match(/(\d+)\s*months?/i) || [])[1];
+  if (!y && !m) return firstNum(t);
+  return (+(y || 0)) + (+(m || 0)) / 12;
+}
+function parseDate(t) {
+  let m = String(t || '').match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1]);
+  m = String(t || '').match(/(\d{4})-(\d{2})-(\d{2})/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+}
+const fmtYears = y => y >= 1 ? `${Math.floor(y)}${y % 1 >= 0.25 ? '+' : ''} year${y >= 2 ? 's' : ''}` : `${Math.round(y * 12)} months`;
+
+function profileFacts() {
+  const BT = /b\.?\s*tech|btech|graduat|degree|engineering/i;
+  const yearTxt = vaultValue(BT, /passing/i) || vaultValue(BT, /duration|year/i);
+  const years = yearTxt.match(/20\d\d/g) || [];
+  const gateYearTxt = vaultValue(/gate/i, /year/i);
+  return {
+    name: vaultValue(/personal/i, /full\s*name|^name/i),
+    email: vaultValue(/personal/i, /e-?mail/i), phone: vaultValue(/personal/i, /phone|mobile/i),
+    branch: vaultValue(BT, /branch|stream|special/i),
+    cgpaRaw: vaultValue(BT, /cgpa|gpa|cpi/i), cgpa: firstNum(vaultValue(BT, /cgpa|gpa|cpi/i)),
+    btechPct: firstNum(vaultValue(BT, /percent/i)),
+    p10: firstNum(vaultValue(/10|secondary|ssc|\bx\b/i, /percent|marks/i)),
+    p12: firstNum(vaultValue(/12|higher|hsc|xii/i, /percent|marks/i)),
+    passYear: years.length ? +years[years.length - 1] : null,
+    gateScore: vaultValue(/gate/i, /score/i), gateYear: (gateYearTxt.match(/20\d\d/) || [''])[0],
+    gateValid: vaultValue(/gate/i, /valid/i),
+    expYears: parseExp(vaultValue(/experience/i, /total/i)),
+    dob: parseDate(vaultValue(/personal/i, /birth|dob/i)),
+    skills: vaultValue(null, /^skills?$/i),
+  };
+}
+
+function minYearsRequired(text) {
+  const res = [/(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|to)\s*\d{1,2}\s*)?\+?\s*(?:years?|yrs?)\.?\s*(?:of\s+)?(?:relevant\s+|work\s+|professional\s+|industry\s+|hands-on\s+)?(?:experience|exp\b)/gi,
+               /experience\s*(?:of|:|-)?\s*(?:minimum\s+|min\.?\s+|at\s+least\s+)?(\d{1,2})\s*\+?\s*(?:years?|yrs?)/gi];
+  const ys = res.flatMap(re => [...text.matchAll(re)].map(m => +m[1]));
+  return ys.length ? Math.min(...ys) : null;
+}
+
+function eligibilityChecks(jdRaw, f) {
+  const jd = normQuotes(jdRaw), low = jd.toLowerCase(), out = [];
+  const add = (status, label, detail) => out.push({ status, label, detail });
+  // degree
+  const btech = /\bB\.?\s?Tech\b|\bB\.\s?E\.?(?=[\s/,)])|\bBE\s*\/|Bachelor'?s?\s+(?:degree\s+)?(?:of|in)\s+(?:Engineering|Technology)|engineering\s+graduates?/i.test(jd);
+  const anyGrad = /\bany\s+graduat|\bgraduation\b|bachelor'?s?\s+degree/i.test(jd);
+  const pg = /\b(M\.?\s?Tech|MCA|M\.?\s?Sc|Ph\.?\s?D|post[- ]?graduat|master'?s\s+degree)\b/i.test(jd);
+  if (btech) add('ok', 'Degree', 'B.Tech / B.E. is accepted.');
+  else if (anyGrad) add('ok', 'Degree', 'Any graduate degree is accepted.');
+  else if (pg) add('gap', 'Degree', 'Mentions a postgraduate degree (M.Tech / MCA / M.Sc / PhD) and not B.Tech.');
+  else if (/\bdiploma\b/i.test(jd)) add('warn', 'Degree', 'Mentions a diploma, not B.Tech. Some posts reject higher degrees; read the notice.');
+  else add('info', 'Degree', 'No degree requirement in the text you have.');
+  // branch
+  const mine = (cfg('my_branch_aliases') || []).some(a => kwRe(a).test(low));
+  const others = (cfg('other_disciplines') || []).filter(o => kwRe(o).test(low)).slice(0, 4);
+  if (mine) add('ok', 'Branch', `CS/IT is listed${f.branch ? ` (you: ${f.branch})` : ''}.`);
+  else if (others.length) add('gap', 'Branch', `Lists ${others.join(', ')} but not CS/IT.`);
+  else add('info', 'Branch', 'No branch restriction found.');
+  // marks: percentage cut-offs with their context, and CGPA cut-offs
+  const marks = [];
+  for (const m of jd.matchAll(/(\d{2}(?:\.\d+)?)\s*%/g)) {
+    const need = +m[1], ctx = low.slice(Math.max(0, m.index - 90), m.index + 50);
+    if (need < 33 || need > 95 || !/minimum|min\.|at least|aggregate|marks|not less than|or above|or more|throughout|percentage|cut-?off/.test(ctx)) continue;
+    const scope = /throughout|all\s+(?:the\s+)?(?:academic|exam)|10th.{0,30}12th|x.{0,10}xii/.test(ctx) ? 'all'
+      : /10th|class\s*x\b|\bssc\b|matric/.test(ctx) ? '10' : /12th|class\s*xii|\bhsc\b|intermediate/.test(ctx) ? '12' : 'degree';
+    marks.push({ need, scope });
+  }
+  const degPct = f.btechPct ?? (f.cgpa ? +(f.cgpa * 9.5).toFixed(1) : null);
+  const have = { '10': f.p10, '12': f.p12, degree: degPct, all: [f.p10, f.p12, degPct].every(v => v != null) ? Math.min(f.p10, f.p12, degPct) : null };
+  const scopeName = { '10': 'Class 10', '12': 'Class 12', degree: 'B.Tech', all: 'every exam' };
+  for (const { need, scope } of marks.slice(0, 3)) {
+    const h = have[scope];
+    if (h == null) add('warn', 'Marks', `Needs ${need}% in ${scopeName[scope]}; that figure is missing from your vault.`);
+    else add(h >= need ? 'ok' : 'gap', 'Marks', `Needs ${need}% in ${scopeName[scope]}; you have ${h}%${scope === 'degree' && f.btechPct == null ? ' (CGPA × 9.5, approximate)' : ''}.`);
+  }
+  const cg = jd.match(/(\d(?:\.\d{1,2})?)\s*(?:\/\s*10\s*)?(?:CGPA|CPI|GPA)|(?:CGPA|CPI|GPA)\s*(?:of\s*)?(?:at least|minimum|min\.?|>=|≥|above)?\s*(\d(?:\.\d{1,2})?)/i);
+  const cgNeed = cg ? parseFloat(cg[1] || cg[2]) : null;
+  if (cgNeed && cgNeed >= 4 && cgNeed <= 10) {
+    if (f.cgpa == null) add('warn', 'CGPA', `Needs CGPA ${cgNeed}; add your CGPA to the vault.`);
+    else add(f.cgpa >= cgNeed ? 'ok' : 'gap', 'CGPA', `Needs ${cgNeed}; you have ${f.cgpa}.`);
+  }
+  if (!marks.length && !(cgNeed >= 4)) add('info', 'Marks', 'No marks cut-off found.');
+  // experience
+  const yrs = minYearsRequired(jd);
+  if (yrs === 0) add('ok', 'Experience', 'Open to freshers.');
+  else if (yrs != null) {
+    if (f.expYears == null) add('warn', 'Experience', `Asks for ${yrs}+ years; add "Total experience" to the vault.`);
+    else add(f.expYears + 0.01 >= yrs ? 'ok' : 'gap', 'Experience', `Asks for ${yrs}+ years; you have ${fmtYears(f.expYears)}.`);
+  }
+  // GATE
+  if (/\bGATE\b/.test(jd)) {
+    const valid = parseDate(f.gateValid);
+    if (!f.gateScore) add('gap', 'GATE', 'A GATE score is mentioned and there is none in your vault.');
+    else if (valid && valid < new Date()) add('gap', 'GATE', `Your GATE score (${f.gateScore}) expired on ${f.gateValid}.`);
+    else add('ok', 'GATE', `GATE ${f.gateYear} score ${f.gateScore}${f.gateValid ? `, valid till ${f.gateValid}` : ''}. Check the paper/discipline matches.`);
+  }
+  // age limit
+  const age = low.match(/(?:upper\s+)?age(?:\s+limit)?[^.\n]{0,80}?(\d{2})\s*(?:years|yrs)/);
+  if (age) {
+    const nums = (age[0].match(/\d{2}/g) || []).map(Number).filter(n => n >= 18 && n <= 60);
+    const limit = nums.length ? Math.max(...nums) : null;
+    if (limit && f.dob) {
+      const a = (Date.now() - f.dob.getTime()) / 31557600000;
+      add(a <= limit ? 'ok' : 'gap', 'Age', `Upper limit ${limit} years; you are ${Math.floor(a)} today. The notice's cut-off date and category relaxations decide.`);
+    } else if (limit) add('warn', 'Age', `Upper age limit ${limit}; add your date of birth to the vault.`);
+  }
+  // batch / passing year
+  const bm = jd.match(/\b((?:20\d\d)(?:\s*(?:\/|,|or|and|&|-)\s*20\d\d)*)\s*(?:batch|pass(?:ed)?[\s-]*outs?|graduates?)\b|\bbatch(?:es)?\s*(?:of\s*)?((?:20\d\d)(?:\s*(?:\/|,|or|and|&|-)\s*20\d\d)*)/i);
+  if (bm) {
+    const ys = ((bm[1] || bm[2]).match(/20\d\d/g) || []).map(Number);
+    if (f.passYear) add(ys.includes(f.passYear) ? 'ok' : 'gap', 'Batch', `For ${ys.join('/')} pass-outs; you passed in ${f.passYear}.`);
+    else add('warn', 'Batch', `For ${ys.join('/')} pass-outs; add your passing year.`);
+  }
+  return out;
+}
+
+function analyzeJob(jd, f) {
+  const master = vault.resume?.master || '';
+  const resumeText = `${master}\n${f.skills}`;
+  const jdSkills = findSkills(jd), resSkills = findSkills(resumeText);
+  const matched = [...jdSkills].filter(s => resSkills.has(s)), missing = [...jdSkills].filter(s => !resSkills.has(s));
+  const resWords = new Set(resumeText.toLowerCase().match(/[a-z][a-z+#.]{2,}/g) || []);
+  const freq = {};
+  for (const w of jd.toLowerCase().match(/[a-z][a-z+#.-]{3,}/g) || []) {
+    const word = w.replace(/[.-]+$/, '');
+    if (!STOPWORDS.has(word) && !resWords.has(word)) freq[word] = (freq[word] || 0) + 1;
+  }
+  const terms = Object.entries(freq).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([w]) => w);
+  return { jdSkills, matched, missing, terms, checks: eligibilityChecks(jd, f),
+           score: jdSkills.size ? Math.round(100 * matched.length / jdSkills.size) : null };
+}
+
+const cleanTitle = t => String(t || '').replace(/^(recruitment\s+(to|for)\s+the\s+posts?\s+of|inviting\s+(online\s+)?applications\s+for(\s+the\s+posts?\s+of)?)\s*/i, '')
+  .replace(/\s*[-–:|].*(recruitment|notification|apply|vacanc).*$/i, '').slice(0, 90).trim();
+const listJoin = a => a.length <= 1 ? (a[0] || '') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
+
+function buildSummary(job, a, f) {
+  const meta = [f.branch, f.passYear, f.cgpaRaw ? `CGPA ${f.cgpaRaw.replace(/\s*\/\s*10/, '/10')}` : ''].filter(Boolean).join(', ');
+  let s = `B.Tech graduate${meta ? ` (${meta})` : ''}`;
+  if (f.expYears) s += ` with ${fmtYears(f.expYears)} of hands-on experience`;
+  const top = a.matched.slice(0, 5);
+  if (top.length) s += `${f.expYears ? ' in' : ' skilled in'} ${listJoin(top)}`;
+  s += '.';
+  const org = String(job.org || '').split(' - ')[0];
+  const role = cleanTitle(job.title);
+  if (role) s += ` Seeking the ${role} role${org && !/unknown|see notice/i.test(org) ? ` at ${org}` : ''}.`;
+  if (a.checks.some(c => c.label === 'GATE' && c.status === 'ok')) s += ` GATE ${f.gateYear} score: ${f.gateScore}.`;
+  return s;
+}
+
+function lineScore(line, a) {
+  let s = 0;
+  for (const [label, re] of SKILLS) if (a.jdSkills.has(label) && re.test(line)) s += 2;
+  const low = line.toLowerCase();
+  for (const t of a.terms) if (low.includes(t)) s += 1;
+  return s;
+}
+function reorderSkillLine(line, a) {
+  const m = line.match(/^(\s*(?:[-*•]\s*)?[^:]{1,40}:\s*)(.*)$/);
+  const prefix = m ? m[1] : '', items = (m ? m[2] : line).split(/\s*[,·|]\s*/).filter(Boolean);
+  if (items.length < 2) return line;
+  const hit = it => SKILLS.some(([label, re]) => a.jdSkills.has(label) && re.test(it));
+  return prefix + [...items.filter(hit), ...items.filter(it => !hit(it))].join(', ');
+}
+function tailorResume(master, a, summary) {
+  const lines = master.replace(/\r/g, '').split('\n'), out = [];
+  let section = '', i = 0, summaryDone = false;
+  while (i < lines.length) {
+    const ln = lines[i], h2 = ln.match(/^##\s+(.*)/);
+    if (h2) {
+      section = h2[1].toLowerCase(); out.push(ln); i++;
+      if (/summary|profile|objective|about/.test(section)) {
+        out.push(summary, '');
+        while (i < lines.length && !/^#{1,2}\s/.test(lines[i])) i++;
+        summaryDone = true;
+      }
+      continue;
+    }
+    if (/^\s*[-*•]\s+/.test(ln) && !/skill/.test(section)) {   // reorder each bullet run by relevance
+      const run = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) run.push(lines[i++]);
+      out.push(...run.map((l, idx) => ({ l, idx, s: lineScore(l, a) })).sort((x, y) => y.s - x.s || x.idx - y.idx).map(x => x.l));
+      continue;
+    }
+    out.push(/skill/.test(section) && /[,·|]/.test(ln) && !/^#/.test(ln) ? reorderSkillLine(ln, a) : ln);
+    i++;
+  }
+  if (!summaryDone) {
+    const at = out.findIndex(l => /^##\s/.test(l));
+    out.splice(at < 0 ? out.length : at, 0, '## Summary', summary, '');
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+}
+function topBullets(master, a, n = 6) {
+  return master.split('\n').filter(l => /^\s*[-*•]\s+/.test(l))
+    .map((l, idx) => ({ l: l.replace(/^\s*[-*•]\s+/, '- '), idx, s: lineScore(l, a) }))
+    .filter(x => x.s > 0).sort((x, y) => y.s - x.s || x.idx - y.idx).slice(0, n).map(x => x.l);
+}
+
+/* --- AI prompt + providers --- */
+function redactContacts(text, f) {
+  const map = [];
+  let t = text;
+  if (f.email) t = t.split(f.email).join('[EMAIL]');
+  t = t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, m => { map.push(['[EMAIL]', m]); return '[EMAIL]'; });
+  t = t.replace(/\+?\d[\d\s-]{8,}\d/g, m => { if (m.replace(/\D/g, '').length < 10) return m; map.push(['[PHONE]', m]); return '[PHONE]'; });
+  if (f.email) map.push(['[EMAIL]', f.email]);
+  return { text: t, map };
+}
+const unredact = (text, map) => map.reduce((t, [ph, orig]) => t.split(ph).join(orig), text);
+
+function buildPrompt(job, jd, a, f, redact) {
+  const facts = [
+    f.branch && `Degree: B.Tech, ${f.branch}${f.passYear ? `, passed ${f.passYear}` : ''}`, f.cgpaRaw && `CGPA: ${f.cgpaRaw}`,
+    f.p10 != null && `Class 10: ${f.p10}%`, f.p12 != null && `Class 12: ${f.p12}%`,
+    f.gateScore && `GATE ${f.gateYear}: score ${f.gateScore}${f.gateValid ? ` (valid till ${f.gateValid})` : ''}`,
+    f.expYears != null && `Total experience: ${fmtYears(f.expYears)}`,
+  ].filter(Boolean).join('\n');
+  let resume = vault.resume.master;
+  let map = [];
+  if (redact) ({ text: resume, map } = redactContacts(resume, f));
+  const prompt = `You are an expert technical resume writer for the Indian job market (private tech companies and government technical posts).
+
+Tailor my resume to the job below.
+
+STRICT RULES
+- Never invent employers, projects, dates, metrics, certifications or skills. Only rephrase, reorder and emphasise what is in my resume and details.
+- If the job asks for something I do not have, list it under "Gaps" instead of adding it to the resume.
+- Keep placeholders such as [EMAIL] and [PHONE] exactly as they are.
+- Use Indian English, ATS-friendly plain formatting, one page.
+
+OUTPUT, in this order
+1. Eligibility check: degree, branch, marks cut-offs, experience, GATE, age, batch. One line each: Meets / Gap / Check.
+2. Tailored professional summary (max 3 lines).
+3. Rewritten experience and project bullets (max 7). Format: action verb + what + technology + result from my resume.
+4. Skills line ordered by relevance to this job.
+5. The full tailored resume in Markdown.
+6. Gaps: missing keywords and an honest way to address each (course, project, or leave out).
+
+JOB
+Title: ${job.title}
+Organisation: ${job.org || 'Unknown'} (${job.sector || ''})
+Keywords found by local analysis: ${[...a.jdSkills].join(', ') || 'none'}
+
+JOB DESCRIPTION
+<<<
+${jd.trim()}
+>>>
+
+MY DETAILS
+${facts || '(none)'}
+
+MY MASTER RESUME
+<<<
+${resume.trim()}
+>>>`;
+  return { prompt, map };
+}
+
+const AI_DEFAULTS = {
+  anthropic: { model: 'claude-sonnet-5-5', label: 'Anthropic (Claude)' },
+  gemini: { model: 'gemini-2.5-flash', label: 'Google Gemini' },
+  openai: { model: 'gpt-4o-mini', label: 'OpenAI-compatible (OpenAI, Groq, OpenRouter…)', baseUrl: 'https://api.openai.com/v1' },
+};
+async function callAI(prompt) {
+  const ai = vault?.ai || {};
+  if (!ai.key || !AI_DEFAULTS[ai.provider]) throw new Error('Set up an AI provider and key in the Resume tab first');
+  const model = ai.model || AI_DEFAULTS[ai.provider].model;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 120000);
+  try {
+    let res, data;
+    if (ai.provider === 'anthropic') {
+      res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal: ctl.signal,
+        headers: { 'content-type': 'application/json', 'x-api-key': ai.key, 'anthropic-version': '2023-06-01',
+                   'anthropic-dangerous-direct-browser-access': 'true' },
+        body: JSON.stringify({ model, max_tokens: 4096, messages: [{ role: 'user', content: prompt }] }) });
+      data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
+      return (data.content || []).map(c => c.text || '').join('');
+    }
+    if (ai.provider === 'gemini') {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': ai.key },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) });
+      data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
+      return (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+    }
+    const base = (ai.baseUrl || AI_DEFAULTS.openai.baseUrl).replace(/\/+$/, '');
+    res = await fetch(`${base}/chat/completions`, { method: 'POST', signal: ctl.signal,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ai.key}` },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }] }) });
+    data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
+    return data.choices?.[0]?.message?.content || '';
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('The AI provider took longer than 2 minutes');
+    if (e instanceof TypeError) throw new Error('Network/CORS error: this provider may not allow calls from a browser');
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
+/* --- job descriptions published by the scraper --- */
+let jdCache = null;
+async function loadJD(id) {
+  if (!jdCache) {
+    try {
+      const url = settings.feedUrl.replace(/jobs\.json(\?.*)?$/, 'jd.json');
+      const r = await fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+      jdCache = r.ok ? await r.json() : {};
+    } catch { jdCache = {}; }
+  }
+  return jdCache[id] || '';
+}
+
+/* --- tailoring sheet --- */
+let tailorJob = null, tailorState = null, tailorBusy = false;
+const STATUS_STYLE = {
+  ok: ['✓', 'text-emerald-700 dark:text-emerald-400'], gap: ['✗', 'text-red-700 dark:text-red-400'],
+  warn: ['!', 'text-amber-700 dark:text-amber-400'], info: ['i', 'text-slate-500'],
+};
+
+function openTailor(job) {
+  tailorJob = { ...job };
+  tailorState = null;
+  $('#sheet-title').textContent = cleanTitle(job.title) || job.title;
+  $('#sheet').hidden = false;
+  document.body.style.overflow = 'hidden';
+  if (!history.state?.sheet) history.pushState({ sheet: 1 }, '');
+  renderTailor();
+}
+function hideSheet() { $('#sheet').hidden = true; document.body.style.overflow = ''; }
+let afterSheetClose = null;
+// Close via history so Android's back button and the ← button behave the same; run `then` afterwards.
+function closeSheet(then) {
+  if (history.state?.sheet) { afterSheetClose = then || null; history.back(); }
+  else { hideSheet(); then?.(); }
+}
+$('#sheet-close').addEventListener('click', () => closeSheet());
+window.addEventListener('popstate', () => {
+  if (!$('#sheet').hidden) hideSheet();
+  const fn = afterSheetClose; afterSheetClose = null; fn?.();
+});
+
+function runTailorAnalysis() {
+  const f = profileFacts();
+  const a = analyzeJob(tailorState.jd, f);
+  const summary = buildSummary(tailorJob, a, f);
+  Object.assign(tailorState, { facts: f, analysis: a, summary,
+    tailored: tailorResume(vault.resume.master, a, summary), bullets: topBullets(vault.resume.master, a) });
+}
+async function saveTailorHistory() {
+  const s = tailorState;
+  vault.tailored[tailorJob.id] = { id: tailorJob.id, at: new Date().toISOString(), title: tailorJob.title, org: tailorJob.org,
+    sector: tailorJob.sector, url: tailorJob.url, jd: s.jd.slice(0, 8000), summary: s.summary, tailored: s.tailored,
+    ai: s.ai || '', score: s.analysis?.score ?? null };
+  const entries = Object.values(vault.tailored).sort((x, y) => y.at.localeCompare(x.at));
+  for (const old of entries.slice(25)) delete vault.tailored[old.id];
+  await vaultSave();
+}
+
+async function renderTailor() {
+  const body = $('#sheet-body');
+  if (!vault) return renderUnlock(body, renderTailor, 'Your resume is in the encrypted vault. Unlock to tailor it.');
+  upgradeVault(vault);
+  if (!tailorState) {
+    body.innerHTML = '<p class="py-8 text-center text-sm text-slate-500">Loading job description…</p>';
+    const saved = vault.tailored[tailorJob.id];
+    let jd = saved?.jd || '', jdSource = saved ? 'saved' : '';
+    if (!jd) { jd = await loadJD(tailorJob.id); jdSource = jd ? 'scraper' : ''; }
+    if (!jd) { jd = [tailorJob.title, tailorJob.summary].filter(Boolean).join('\n'); jdSource = 'summary'; }
+    tailorState = { jd, jdSource, ai: saved?.ai || '' };
+    runTailorAnalysis();
+    if (saved) tailorState.summary = saved.summary || tailorState.summary;
+    await saveTailorHistory();
+  }
+  const s = tailorState, a = s.analysis;
+  const sample = vault.resume.master.includes('REPLACE:') || vault.resume.master.includes('YOUR_SURNAME');
+  const srcNote = { scraper: 'Full description saved by the scraper.', saved: 'Text you saved last time.',
+    summary: 'Only the headline/summary is available. Paste the full job description for a real match.' }[s.jdSource] || '';
+  const chips = (list, cls) => list.map(x => `<span class="rounded-full px-2.5 py-1 text-xs ${cls}">${esc(x)}</span>`).join(' ');
+  const aiReady = vault.ai.provider !== 'none' && vault.ai.key;
+
+  body.innerHTML = `
+    ${sample ? `<div class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+      You are still using the sample resume. <button data-tact="gotoresume" class="font-semibold underline">Paste your real resume</button> for useful results.</div>` : ''}
+
+    <section class="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex items-center justify-between"><h3 class="font-semibold">Job description</h3>
+        <a href="${esc(tailorJob.url)}" target="_blank" rel="noopener" class="text-xs font-medium text-indigo-700 dark:text-indigo-300">Open job page ↗</a></div>
+      <p class="text-xs ${s.jdSource === 'summary' ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500'}">${esc(srcNote)}</p>
+      <textarea id="t-jd" rows="7" class="w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 text-xs dark:border-slate-700">${esc(s.jd)}</textarea>
+      <div class="flex flex-wrap gap-2"><button data-tact="reanalyze" class="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white">Analyze again</button>
+        <button data-tact="pastejd" class="rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700">Paste from clipboard</button></div>
+    </section>
+
+    <section class="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex items-baseline gap-2"><h3 class="font-semibold">Keyword match</h3>
+        <span class="ml-auto text-2xl font-bold ${a.score == null ? 'text-slate-400' : a.score >= 70 ? 'text-emerald-600' : a.score >= 40 ? 'text-amber-600' : 'text-red-600'}">${a.score == null ? '–' : a.score + '%'}</span></div>
+      ${a.jdSkills.size ? '' : '<p class="text-xs text-slate-500">No technical keywords in this text. Paste the full description.</p>'}
+      ${a.matched.length ? `<div><p class="mb-1 text-xs font-medium text-slate-500">In your resume</p><div class="flex flex-wrap gap-1.5">${chips(a.matched, 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300')}</div></div>` : ''}
+      ${a.missing.length ? `<div><p class="mb-1 text-xs font-medium text-slate-500">Missing from your resume (add only if true)</p><div class="flex flex-wrap gap-1.5">${chips(a.missing, 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200')}</div></div>` : ''}
+      ${a.terms.length ? `<div><p class="mb-1 text-xs font-medium text-slate-500">Other repeated terms in the job text</p><div class="flex flex-wrap gap-1.5">${chips(a.terms, 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300')}</div></div>` : ''}
+    </section>
+
+    <section class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <h3 class="font-semibold">Eligibility</h3>
+      <ul class="mt-2 space-y-2">${a.checks.map(c => `<li class="flex gap-2 text-sm"><span class="w-4 shrink-0 text-center font-bold ${STATUS_STYLE[c.status][1]}">${STATUS_STYLE[c.status][0]}</span>
+        <span><b>${esc(c.label)}:</b> ${esc(c.detail)}</span></li>`).join('')}</ul>
+      <p class="mt-2 text-xs text-slate-500">Read from the text above. The official notice decides.</p>
+    </section>
+
+    <section class="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex items-center"><h3 class="font-semibold">Tailored summary</h3><button data-tact="copysummary" class="ml-auto text-xs font-semibold text-indigo-700 dark:text-indigo-300">Copy</button></div>
+      <textarea id="t-summary" rows="4" class="w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700">${esc(s.summary)}</textarea>
+      <p class="text-xs text-slate-500">Built only from your vault facts and the matched keywords. Edit freely; the resume below updates.</p>
+    </section>
+
+    <section class="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex items-center"><h3 class="font-semibold">Your most relevant bullets</h3>${s.bullets.length ? '<button data-tact="copybullets" class="ml-auto text-xs font-semibold text-indigo-700 dark:text-indigo-300">Copy</button>' : ''}</div>
+      ${s.bullets.length ? `<ul class="space-y-1 text-sm">${s.bullets.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : '<p class="text-sm text-slate-500">None of your bullets mention this job’s keywords.</p>'}
+      ${a.missing.length ? `<details class="text-sm"><summary class="cursor-pointer text-xs font-medium text-slate-500">Bullet starters for missing keywords (only if you really did this)</summary>
+        <ul class="mt-2 space-y-1 text-slate-600 dark:text-slate-400">${a.missing.slice(0, 5).map(k => `<li>- Used ${esc(k)} to ____, resulting in ____</li>`).join('')}</ul></details>` : ''}
+    </section>
+
+    <section class="space-y-2 rounded-2xl border border-indigo-200 bg-white p-4 dark:border-indigo-900 dark:bg-slate-900">
+      <button data-tact="copytailored" class="w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white active:bg-indigo-700">Copy tailored resume</button>
+      <div class="grid grid-cols-2 gap-2 text-sm">
+        <button data-tact="copyprompt" class="rounded-xl border border-slate-200 py-2 font-medium dark:border-slate-700">Copy AI prompt</button>
+        <button data-tact="ai" ${tailorBusy ? 'disabled' : ''} class="rounded-xl border py-2 font-medium ${aiReady ? 'border-indigo-300 text-indigo-700 dark:border-indigo-800 dark:text-indigo-300' : 'border-slate-200 text-slate-400 dark:border-slate-700'}">${tailorBusy ? 'Generating…' : 'Generate with AI'}</button>
+      </div>
+      <p id="t-status" class="text-xs text-slate-500">${aiReady ? `Sends this job and your resume${vault.ai.redact ? ' (email/phone hidden)' : ''} to ${esc(AI_DEFAULTS[vault.ai.provider].label)}.`
+        : 'Free option: Copy AI prompt and paste it into the Claude, ChatGPT or Gemini app. Or add an API key in the Resume tab.'}</p>
+    </section>
+
+    ${s.ai ? `<section class="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex items-center"><h3 class="font-semibold">AI version</h3><button data-tact="copyai" class="ml-auto text-xs font-semibold text-indigo-700 dark:text-indigo-300">Copy</button></div>
+      <textarea id="t-ai" rows="12" class="w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs dark:border-slate-700">${esc(s.ai)}</textarea>
+      <p class="text-xs text-amber-700 dark:text-amber-400">Check every line against your real experience before you use it.</p>
+    </section>` : ''}
+
+    <details class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <summary class="cursor-pointer font-semibold">Preview tailored resume</summary>
+      <pre id="t-preview" class="mt-3 whitespace-pre-wrap break-words font-mono text-xs">${esc(s.tailored)}</pre>
+    </details>`;
+}
+
+$('#sheet-body').addEventListener('input', e => {
+  if (!tailorState) return;
+  if (e.target.id === 't-jd') tailorState.jd = e.target.value;
+  if (e.target.id === 't-ai') tailorState.ai = e.target.value;
+  if (e.target.id === 't-summary') {
+    tailorState.summary = e.target.value;
+    tailorState.tailored = tailorResume(vault.resume.master, tailorState.analysis, tailorState.summary);
+    const pre = $('#t-preview'); if (pre) pre.textContent = tailorState.tailored;
+  }
+});
+$('#sheet-body').addEventListener('change', e => {
+  if (tailorState && ['t-summary', 't-ai'].includes(e.target.id)) saveTailorHistory();
+});
+$('#sheet-body').addEventListener('click', async e => {
+  const b = e.target.closest('[data-tact]');
+  if (!b || !tailorState) return;
+  const act = b.dataset.tact, s = tailorState;
+  try {
+    if (act === 'gotoresume') closeSheet(() => showTab('resume'));
+    else if (act === 'reanalyze') {
+      s.jdSource = s.jdSource === 'summary' && s.jd.length > 400 ? 'saved' : s.jdSource;
+      runTailorAnalysis(); await saveTailorHistory(); await renderTailor(); toast('Analysis updated');
+    } else if (act === 'pastejd') {
+      const t = await navigator.clipboard.readText();
+      if (!t.trim()) throw new Error('Clipboard is empty');
+      s.jd = t; s.jdSource = 'saved'; runTailorAnalysis(); await saveTailorHistory(); await renderTailor(); toast('Pasted and analyzed');
+    }
+    else if (act === 'copysummary') copyText(s.summary, 'Summary copied');
+    else if (act === 'copybullets') copyText(s.bullets.join('\n'), 'Bullets copied');
+    else if (act === 'copytailored') { copyText(s.tailored, 'Tailored resume copied'); saveTailorHistory(); }
+    else if (act === 'copyai') copyText(s.ai, 'AI version copied');
+    else if (act === 'copyprompt') {
+      const { prompt } = buildPrompt(tailorJob, s.jd, s.analysis, s.facts, vault.ai.redact !== false);
+      copyText(prompt, 'Prompt copied: paste it into any AI chat');
+    } else if (act === 'ai') {
+      if (!(vault.ai.provider !== 'none' && vault.ai.key)) { closeSheet(() => showTab('resume')); return; }
+      tailorBusy = true; await renderTailor();
+      const { prompt, map } = buildPrompt(tailorJob, s.jd, s.analysis, s.facts, vault.ai.redact !== false);
+      try {
+        const out = await callAI(prompt);
+        if (!out.trim()) throw new Error('The AI returned an empty answer');
+        s.ai = unredact(out, map);
+        await saveTailorHistory();
+      } finally { tailorBusy = false; }
+      await renderTailor(); toast('AI version ready');
+    }
+  } catch (err) {
+    tailorBusy = false;
+    const st = $('#t-status');
+    if (st) { st.textContent = err.message || String(err); st.className = 'text-xs text-red-600'; }
+    else toast(err.message || String(err));
+    if (act === 'ai') { const btnAi = $('[data-tact="ai"]'); if (btnAi) { btnAi.disabled = false; btnAi.textContent = 'Generate with AI'; } }
+  }
+});
+
+/* --- Resume tab --- */
+function renderResume() {
+  const el = $('#view-resume');
+  if (!vault) return renderUnlock(el, renderResume, 'Your master resume and AI key are stored in the encrypted vault.');
+  upgradeVault(vault);
+  const ai = vault.ai, master = vault.resume.master;
+  const hist = Object.values(vault.tailored).sort((x, y) => y.at.localeCompare(x.at));
+  const def = AI_DEFAULTS[ai.provider] || {};
+  el.innerHTML = `
+    <section class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex items-center"><h2 class="font-semibold">Master resume</h2>
+        <span id="r-count" class="ml-auto text-xs text-slate-400">${master.length} chars</span></div>
+      <p class="mt-1 text-xs text-slate-500">Markdown: <code>## Section</code> headings, <code>- </code> bullets, <code>Label: a, b, c</code> skill lines.
+        Tailoring rewrites the Summary and reorders bullets and skills. It never adds anything you didn't write.</p>
+      ${!vaultEncrypted() ? '<p class="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">Your vault is not encrypted. Set a passphrase in the Vault tab.</p>' : ''}
+      <textarea id="r-master" rows="18" spellcheck="false" class="mt-3 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs leading-relaxed dark:border-slate-700">${esc(master)}</textarea>
+      <div class="mt-2 flex flex-wrap gap-2 text-sm">
+        <button data-ract="copymaster" class="rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700">Copy</button>
+        <label class="cursor-pointer rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700">Import .md / .txt
+          <input id="r-import" type="file" accept=".md,.txt,text/plain,text/markdown" class="hidden"></label>
+        <span id="r-saved" class="self-center text-xs text-slate-400">${vault.resume.updated ? 'Saved ' + esc(timeAgo(vault.resume.updated)) : ''}</span>
+      </div>
+    </section>
+
+    <section class="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <h2 class="font-semibold">AI rewriting (optional)</h2>
+      <p class="text-xs text-slate-500">Without a key, use <b>Copy AI prompt</b> on any job and paste it into a free chat app. With a key, JobRadar calls the provider
+        straight from this phone; your resume and the job text go to that provider, and usage may be billed. The key is stored inside the vault.</p>
+      <label class="block text-sm font-medium">Provider
+        <select id="r-provider" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700">
+          <option value="none" ${ai.provider === 'none' ? 'selected' : ''}>None (copy prompt only)</option>
+          ${Object.entries(AI_DEFAULTS).map(([k, v]) => `<option value="${k}" ${ai.provider === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+        </select></label>
+      <div id="r-ai-fields" class="space-y-3" ${ai.provider === 'none' ? 'hidden' : ''}>
+        <label class="block text-sm font-medium">Model
+          <input id="r-model" value="${esc(ai.model)}" placeholder="${esc(def.model || '')}" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs dark:border-slate-700"></label>
+        <label class="block text-sm font-medium">API key
+          <input id="r-key" type="password" value="${esc(ai.key)}" autocomplete="off" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs dark:border-slate-700"></label>
+        <label class="block text-sm font-medium" ${ai.provider === 'openai' ? '' : 'hidden'} id="r-base-wrap">Base URL
+          <input id="r-base" value="${esc(ai.baseUrl)}" placeholder="https://api.openai.com/v1" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs dark:border-slate-700"></label>
+        <label class="flex items-center gap-3 text-sm"><input id="r-redact" type="checkbox" ${ai.redact !== false ? 'checked' : ''} class="h-5 w-5 accent-indigo-600">
+          Hide my email and phone from the AI (put back afterwards)</label>
+      </div>
+      <div class="flex flex-wrap gap-2 text-sm">
+        <button data-ract="saveai" class="rounded-xl bg-indigo-600 px-3 py-2 font-semibold text-white">Save</button>
+        <button data-ract="testai" class="rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700">Test connection</button>
+      </div>
+      <p id="r-ai-status" class="text-xs"></p>
+    </section>
+
+    <section class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <h2 class="font-semibold">Tailored for</h2>
+      ${hist.length ? `<ul class="mt-2 divide-y divide-slate-100 dark:divide-slate-800">${hist.map(h => `
+        <li class="flex items-center gap-2 py-2.5">
+          <button data-ract="openhist" data-id="${esc(h.id)}" class="min-w-0 flex-1 text-left">
+            <span class="block truncate text-sm font-medium">${esc(cleanTitle(h.title) || h.title)}</span>
+            <span class="block truncate text-xs text-slate-500">${esc(h.org || '')} · ${esc(timeAgo(h.at))}${h.score != null ? ` · ${h.score}% match` : ''}${h.ai ? ' · AI' : ''}</span>
+          </button>
+          <button data-ract="copyhist" data-id="${esc(h.id)}" class="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-indigo-700 dark:border-slate-700 dark:text-indigo-300">Copy</button>
+        </li>`).join('')}</ul>` : '<p class="mt-2 text-sm text-slate-500">Tap “Tailor resume” on any job in the feed.</p>'}
+    </section>`;
+}
+
+let resumeTimer;
+$('#view-resume').addEventListener('input', e => {
+  if (e.target.id !== 'r-master' || !vault) return;
+  vault.resume.master = e.target.value;
+  vault.resume.updated = new Date().toISOString();
+  $('#r-count').textContent = `${e.target.value.length} chars`;
+  clearTimeout(resumeTimer);
+  resumeTimer = setTimeout(async () => { await vaultSave(); const s = $('#r-saved'); if (s) s.textContent = 'Saved'; }, 600);
+});
+$('#view-resume').addEventListener('change', async e => {
+  if (!vault) return;
+  if (e.target.id === 'r-provider') {
+    const p = e.target.value;
+    $('#r-ai-fields').hidden = p === 'none';
+    $('#r-base-wrap').hidden = p !== 'openai';
+    $('#r-model').placeholder = AI_DEFAULTS[p]?.model || '';
+  }
+  if (e.target.id === 'r-import' && e.target.files[0]) {
+    const text = await e.target.files[0].text();
+    if (!confirm(`Replace your master resume with ${e.target.files[0].name}?`)) { e.target.value = ''; return; }
+    vault.resume.master = text; vault.resume.updated = new Date().toISOString();
+    await vaultSave(); renderResume(); toast('Resume imported');
+  }
+});
+$('#view-resume').addEventListener('click', async e => {
+  const b = e.target.closest('[data-ract]');
+  if (!b || !vault) return;
+  const act = b.dataset.ract, status = $('#r-ai-status');
+  const readAi = () => ({ provider: $('#r-provider').value, model: $('#r-model').value.trim(), key: $('#r-key').value.trim(),
+    baseUrl: $('#r-base').value.trim(), redact: $('#r-redact').checked });
+  try {
+    if (act === 'copymaster') copyText(vault.resume.master, 'Master resume copied');
+    else if (act === 'saveai') { vault.ai = readAi(); await vaultSave(); status.textContent = 'Saved.'; status.className = 'text-xs text-emerald-600'; }
+    else if (act === 'testai') {
+      vault.ai = readAi(); await vaultSave();
+      status.textContent = 'Testing…'; status.className = 'text-xs text-slate-500';
+      const out = await callAI('Reply with exactly: OK');
+      status.textContent = `Connected. Reply: ${out.trim().slice(0, 40)}`; status.className = 'text-xs text-emerald-600';
+    } else if (act === 'openhist' || act === 'copyhist') {
+      const h = vault.tailored[b.dataset.id];
+      if (!h) return;
+      if (act === 'copyhist') return copyText(h.ai || h.tailored, 'Tailored resume copied');
+      openTailor(feed?.jobs.find(j => j.id === h.id) || { id: h.id, title: h.title, org: h.org, sector: h.sector, url: h.url, summary: '' });
+    }
+  } catch (err) {
+    if (status && ['testai', 'saveai'].includes(act)) { status.textContent = err.message; status.className = 'text-xs text-red-600'; }
+    else toast(err.message || String(err));
+  }
+});
+
+/* =====================================================================
+   AUTOFILL BRIDGE  (talks to jobradar_autofill.user.js in this browser)
+   window.postMessage(..., location.origin) only reaches this window. Incoming
+   messages are checked by origin + shape (the userscript sandbox makes
+   e.source unreliable); they can only flip a status badge or show a toast.
+   ===================================================================== */
+let autofill = { detected: false, version: '' };
+window.addEventListener('message', e => {
+  if (e.origin !== location.origin) return;
+  const d = e.data;
+  if (!d || d.source !== 'jobradar-autofill') return;
+  if (d.type === 'HELLO') {
+    autofill = { detected: true, version: String(d.version || '') };
+    if (currentTab === 'vault' && vault) renderVault();
+  } else if (d.type === 'VAULT_SYNC_ACK') {
+    toast(d.ok ? `Autofill script saved ${d.fields} fields${d.encrypted ? ' (encrypted)' : ''}` : `Autofill script refused: ${d.error}`);
+  }
+});
+async function sendToAutofill() {
+  try {
+    if (!vault) throw new Error('Unlock the vault first');
+    if (!autofill.detected) throw new Error('No autofill userscript in this browser. Install it first.');
+    upgradeVault(vault);
+    const recent = Object.values(vault.tailored).sort((x, y) => y.at.localeCompare(x.at)).slice(0, 10)
+      .map(t => ({ title: t.title, org: t.org, at: t.at, text: t.ai || t.tailored, summary: t.summary }));
+    // never hand the AI key to the userscript
+    const data = { sections: vault.sections, resume: { master: vault.resume.master }, tailored: recent };
+    const payload = vaultKey
+      ? { format: 'encrypted', data: await encryptJSON(data, vaultKey, vaultSalt) }
+      : { format: 'plain', data };
+    const count = vault.sections.reduce((n, s) => n + s.fields.length, 0);
+    window.postMessage({ source: 'jobradar-app', type: 'VAULT_SYNC', payload, count, at: new Date().toISOString() }, location.origin);
+  } catch (err) { toast(err.message || String(err)); }
+}
 
 /* =====================================================================
    SETTINGS
@@ -937,15 +1781,16 @@ $('#view-settings').addEventListener('click', async e => {
    ===================================================================== */
 function showTab(tab) {
   currentTab = tab;
-  for (const t of ['jobs', 'vault', 'settings']) $('#view-' + t).hidden = t !== tab;
+  for (const t of ['jobs', 'resume', 'vault', 'settings']) $('#view-' + t).hidden = t !== tab;
   $$('.tab-btn').forEach(b => {
     const on = b.dataset.tab === tab;
     b.classList.toggle('text-indigo-600', on); b.classList.toggle('dark:text-indigo-400', on);
     b.classList.toggle('text-slate-500', !on); b.classList.toggle('dark:text-slate-400', !on);
   });
-  $('#hdr-title').textContent = { jobs: 'Jobs', vault: 'Form Vault', settings: 'Settings' }[tab];
+  $('#hdr-title').textContent = { jobs: 'Jobs', resume: 'Resume & Tailoring', vault: 'Form Vault', settings: 'Settings' }[tab];
   $('#btn-refresh').hidden = tab !== 'jobs';
   if (tab === 'vault') renderVault();
+  if (tab === 'resume') renderResume();
   if (tab === 'settings') renderSettings();
   if (tab === 'jobs') renderJobs();
   const url = new URL(location.href);
@@ -983,7 +1828,8 @@ if ('serviceWorker' in navigator) {
 (async function boot() {
   vaultInit();
   const params = new URLSearchParams(location.search);
-  showTab(['jobs', 'vault', 'settings'].includes(params.get('tab')) ? params.get('tab') : 'jobs');
+  showTab(['jobs', 'resume', 'vault', 'settings'].includes(params.get('tab')) ? params.get('tab') : 'jobs');
+  window.postMessage({ source: 'jobradar-app', type: 'PING' }, location.origin);   // autofill script answers HELLO
   await loadFeed();
   if (feed?.generated_at) store.set(K.lastSeen, feed.generated_at);  // NEW badges show this session only
   const target = location.hash.startsWith('#job-') && document.getElementById(location.hash.slice(1));

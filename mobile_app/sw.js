@@ -3,7 +3,7 @@
    - feed (data/jobs.json): network-first, falls back to the last saved copy offline
    - Web Push: shows the digest notification and opens the app on tap
    Bump VERSION whenever index.html / app.css / icons change so phones pick up the update. */
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const SHELL_CACHE = `jr-shell-${VERSION}`;
 const DATA_CACHE = 'jr-data-v1';
 const SHELL = ['./', './index.html', './manifest.json', './app.css',
@@ -67,7 +67,8 @@ self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;     // GitHub API etc. go straight to network
+  if (url.origin !== self.location.origin) return;     // GitHub API, AI providers etc. go straight to network
+  if (url.pathname.endsWith('.user.js')) return;       // userscript installs/updates must always be fresh
   if (url.pathname.includes('/data/')) return event.respondWith(networkFirstData(req));
   if (req.mode === 'navigate') return event.respondWith(networkFirstPage(req));
   event.respondWith(cacheFirst(req));
