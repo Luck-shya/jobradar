@@ -148,6 +148,12 @@ stored in plain text, and the app says so.
 **Rate limits:** the scraper waits 3–7 s (random) between sources, retries HTTP 429 with exponential backoff (honours
 `Retry-After`, max 3 retries), and the ISRO page falls back to a Google News query when it is rate-limited or blocked.
 
+**Company career boards (2.3.5):** LinkedIn often blocks GitHub's servers (HTTP 429/999), so private SDE jobs
+also come from public Greenhouse and Lever job boards, which are built for programmatic reads. Only India-located
+postings that pass the SDE title rules and the experience limit are kept. Edit the list in
+`backend/config.json → ats_boards` (`"board-token": "Display name"`; the token is in the careers URL,
+e.g. `boards.greenhouse.io/<token>` or `jobs.lever.co/<token>`). A wrong token is skipped with a warning.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
