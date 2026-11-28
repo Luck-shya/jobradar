@@ -7,7 +7,15 @@
   "sources_enabled": {
     "isro": true, "news_drdo": true, "news_nic": true, "news_upsc": true, "news_ssc": true,
     "news_bank_it": true, "news_state_psc": true, "news_psu_get": true, "news_defence": true,
-    "news_def_iaf": true, "news_def_army": true, "news_def_navy": true, "news_def_cg_capf": true, "linkedin": true
+    "news_def_iaf": true, "news_def_army": true, "news_def_navy": true, "news_def_cg_capf": true,
+    "ats_boards": true, "linkedin": true
+  },
+  "_ats_boards": "Public Greenhouse / Lever job boards (board token: display name). Only India-located SDE titles are kept. Add a company by finding its board token in its careers-page URL (boards.greenhouse.io/<token> or jobs.lever.co/<token>).",
+  "ats_boards": {
+    "greenhouse": {"stripe": "Stripe", "databricks": "Databricks", "mongodb": "MongoDB", "gitlab": "GitLab",
+                   "rubrik": "Rubrik", "purestorage": "Pure Storage", "coinbase": "Coinbase", "druva": "Druva",
+                   "groww": "Groww", "hackerrank": "HackerRank", "okta": "Okta", "zscaler": "Zscaler"},
+    "lever": {"meesho": "Meesho", "fampay": "FamPay", "paytm": "Paytm", "cred": "CRED", "mindtickle": "Mindtickle"}
   },
   "_priority": "Private: SDE roles only. Govt: armed-forces officer entries and defence R&D/PSU jobs are high priority; other govt jobs are listed as low priority.",
   "officer_entry_keywords": [

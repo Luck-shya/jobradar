@@ -140,6 +140,9 @@ BUILTIN_SOURCES: list[dict] = [
      "url": gnews('("Graduate Engineer Trainee" OR "Engineer Trainee") recruitment "Computer Science" when:14d')},
     # Public guest endpoint, no login. Against LinkedIn's User Agreement, and cloud (Azure) IPs are
     # blocked far more often than home IPs - expect this source to fail on some runs.
+    # Public Greenhouse/Lever job-board APIs: made for programmatic reads, so they don't block GitHub's servers
+    # the way LinkedIn does. Boards are listed in config.json -> ats_boards.
+    {"id": "ats_boards", "name": "Company career boards (Greenhouse/Lever)", "type": "ats", "sector": "Private", "org": ""},
     {"id": "linkedin", "name": "LinkedIn (guest search)", "type": "linkedin", "sector": "Private", "org": "",
      "location": "India", "experience_filter": "1,2",
      "keywords": ["SDE 1", "Software Engineer fresher", "Junior Software Engineer",
@@ -302,7 +305,7 @@ _PG_RE = re.compile(r"\bm\.?\s?tech\b|\bm\.?\s?sc\b|\bph\.?\s?d\b", re.I)
 _GATE_RE = re.compile(r"\bGATE\b")
 _EXP_RE = [
     re.compile(r"(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|to)\s*\d{1,2}\s*)?\+?\s*(?:years?|yrs?)\.?\s*(?:of\s+)?"
-               r"(?:relevant\s+|work\s+|professional\s+|industry\s+|hands-on\s+)?(?:experience|exp\b)", re.I),
+               r"(?:[A-Za-z/+#.-]+\s+){0,3}?(?:experience|exp\b)", re.I),   # "3+ years of backend experience"
     re.compile(r"experience\s*(?:of|:|-)?\s*(?:minimum\s+|min\.?\s+|at\s+least\s+)?(\d{1,2})\s*\+?\s*(?:years?|yrs?)", re.I),
 ]
 
@@ -707,7 +710,79 @@ def fetch_linkedin(src: dict, http: requests.Session, cfg: dict) -> list[Job]:
     return jobs
 
 
-FETCHERS = {"rss": fetch_rss, "html_rows": fetch_html_rows, "linkedin": fetch_linkedin}
+INDIA_RE = re.compile(r"\bindia\b|bengaluru|bangalore|hyderabad|pune|gurgaon|gurugram|noida|mumbai|chennai|"
+                      r"new delhi|delhi ncr|kolkata|ahmedabad|jaipur|kochi|thiruvananthapuram|chandigarh|indore", re.I)
+
+
+def html_to_text(raw: str) -> str:
+    soup = BeautifulSoup(html.unescape(raw or ""), "html.parser")
+    for li in soup.find_all("li"):
+        li.insert_before("\n- ")
+    for block in soup.find_all(["p", "div", "ul", "ol", "h1", "h2", "h3", "h4", "br"]):
+        block.insert_after("\n")
+    return clean_multiline(soup.get_text(""))
+
+
+def fetch_ats(src: dict, http: requests.Session, cfg: dict) -> list[Job]:
+    """India-located postings from public Greenhouse and Lever boards. Titles are pre-filtered with the
+    normal title rules, and only those get their description fetched (1 extra request each, Greenhouse)."""
+    boards = cfg.get("ats_boards") or {}
+    jobs, failures, tried = [], [], 0
+
+    def keep(title: str, loc: str, posted: str) -> bool:
+        # no age cut-off: a posting still on a company's board is still open (boards drop filled roles)
+        return bool(INDIA_RE.search(loc or "")) and not title_rules(title, "Private", "", cfg)[0]
+
+    for token, name in (boards.get("greenhouse") or {}).items():
+        tried += 1
+        try:
+            data = http_get(http, f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs").json()
+            for j in data.get("jobs", []):
+                title, loc = clean_text(j.get("title", "")), clean_text((j.get("location") or {}).get("name", ""))
+                posted = (j.get("first_published") or j.get("updated_at") or "")[:10]
+                if not keep(title, loc, posted):
+                    continue
+                detail = http_get(http, f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs/{j['id']}").json()
+                text = html_to_text(detail.get("content", ""))
+                jobs.append(Job(title=title, url=j.get("absolute_url", ""), org=name, sector="Private",
+                                source=f"Greenhouse: {name}", location=loc, posted=posted,
+                                deadline=(detail.get("application_deadline") or "")[:10],
+                                description=text[:3000], jd=text[:JD_MAX_CHARS]))
+                time.sleep(0.5)
+        except Exception as exc:
+            failures.append(f"{name}: {short_err(exc)}")
+        time.sleep(1.0)
+    for token, name in (boards.get("lever") or {}).items():
+        tried += 1
+        try:
+            for j in http_get(http, f"https://api.lever.co/v0/postings/{token}?mode=json").json():
+                cats = j.get("categories") or {}
+                title = clean_text(j.get("text", ""))
+                loc = clean_text(" / ".join(filter(None, [cats.get("location", ""), *(cats.get("allLocations") or [])])))
+                posted = datetime.fromtimestamp(j["createdAt"] / 1000, timezone.utc).date().isoformat() if j.get("createdAt") else ""
+                if j.get("country") == "IN" and not INDIA_RE.search(loc):
+                    loc = f"{loc} (India)".strip()
+                if not keep(title, loc, posted):
+                    continue
+                parts = [j.get("descriptionPlain", "")]
+                for lst in j.get("lists") or []:
+                    parts.append(f"{lst.get('text', '')}\n{html_to_text(lst.get('content', ''))}")
+                parts.append(j.get("additionalPlain", ""))
+                text = clean_multiline("\n\n".join(filter(None, parts)))
+                jobs.append(Job(title=title, url=j.get("hostedUrl", ""), org=name, sector="Private",
+                                source=f"Lever: {name}", location=cats.get("location", "") or loc, posted=posted,
+                                description=text[:3000], jd=text[:JD_MAX_CHARS]))
+        except Exception as exc:
+            failures.append(f"{name}: {short_err(exc)}")
+        time.sleep(1.0)
+    if tried and len(failures) == tried:
+        raise RuntimeError("all boards failed: " + "; ".join(failures[:3]))
+    for f in failures:
+        log.warning("Career board skipped - %s", f)
+    return jobs
+
+
+FETCHERS = {"rss": fetch_rss, "html_rows": fetch_html_rows, "linkedin": fetch_linkedin, "ats": fetch_ats}
 
 
 def linkedin_job_id(url: str) -> str:
@@ -1130,7 +1205,7 @@ def deep_fetch(job: Job, http: requests.Session, searcher: Searcher) -> str:
 def deep_fetch_jobs(jobs: list[Job], http: requests.Session, searcher: Searcher, budget: int) -> dict:
     """Deep-fetch govt and non-LinkedIn jobs (LinkedIn has its own description API below)."""
     stats = {"ok": 0, "failed": 0, "via": {}}
-    for job in [j for j in jobs if j.matched and "linkedin.com" not in j.url][:budget]:
+    for job in [j for j in jobs if j.matched and "linkedin.com" not in j.url and not j.jd][:budget]:
         via = deep_fetch(job, http, searcher)
         if via:
             stats["ok"] += 1
