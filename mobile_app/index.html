@@ -26,31 +26,35 @@
 
 <!-- ======================= Header ======================= -->
 <header class="safe-top sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
-  <div class="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
-    <img src="./icons/icon-192.png" alt="" class="h-8 w-8 rounded-lg">
-    <div class="min-w-0 flex-1">
-      <h1 id="hdr-title" class="text-base font-semibold leading-tight">Jobs</h1>
-      <p id="hdr-sub" class="truncate text-xs text-slate-500 dark:text-slate-400">Loading…</p>
+  <!-- One 44px row: logo, title + status, search/refresh icons. Chips sit in the same sticky block. -->
+  <div class="mx-auto flex max-w-2xl items-center gap-2 px-4 py-1.5">
+    <img src="./icons/icon-192.png" alt="" class="h-6 w-6 rounded-md">
+    <div class="flex min-w-0 flex-1 items-baseline gap-2">
+      <h1 id="hdr-title" class="shrink-0 text-sm font-semibold">Jobs</h1>
+      <p id="hdr-sub" class="truncate text-[11px] text-slate-500 dark:text-slate-400">Loading…</p>
     </div>
-    <button id="btn-install" hidden class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white active:bg-indigo-700">Install app</button>
-    <button id="btn-refresh" aria-label="Refresh feed" class="rounded-lg p-2 text-slate-600 active:bg-slate-100 dark:text-slate-300 dark:active:bg-slate-800">
+    <button id="btn-install" hidden class="rounded-md bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white active:bg-indigo-700">Install</button>
+    <button id="btn-search" aria-label="Search jobs" class="rounded-lg p-1.5 text-slate-600 active:bg-slate-100 dark:text-slate-300 dark:active:bg-slate-800">
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    </button>
+    <button id="btn-refresh" aria-label="Refresh feed" class="rounded-lg p-1.5 text-slate-600 active:bg-slate-100 dark:text-slate-300 dark:active:bg-slate-800">
       <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
     </button>
   </div>
-  <div id="update-banner" hidden class="bg-indigo-600 px-4 py-2 text-center text-sm text-white">
-    A new version is ready. <button id="btn-update" class="ml-1 font-semibold underline">Reload</button>
+  <div id="jobs-bar" class="mx-auto max-w-2xl px-4 pb-1.5">
+    <input id="job-search" type="search" hidden placeholder="Search title or organisation" autocomplete="off"
+      class="mb-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900">
+    <div id="job-chips" class="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4"></div>
+  </div>
+  <div id="update-banner" hidden class="bg-indigo-600 px-4 py-1 text-center text-xs text-white">
+    New version ready · <button id="btn-update" class="font-semibold underline">Reload</button>
   </div>
 </header>
 
 <!-- ======================= Jobs ======================= -->
-<main id="view-jobs" class="mx-auto max-w-2xl px-4 pt-3">
-  <div class="relative">
-    <input id="job-search" type="search" placeholder="Search title or organisation" autocomplete="off"
-      class="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900">
-  </div>
-  <div id="job-chips" class="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1"></div>
-  <div id="feed-notice" class="mt-3 hidden rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"></div>
-  <ul id="job-list" class="mt-3 space-y-3 pb-6"></ul>
+<main id="view-jobs" class="mx-auto max-w-2xl px-3 pt-2">
+  <div id="feed-notice" class="mb-2 hidden rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"></div>
+  <ul id="job-list" class="space-y-2.5 pb-6"></ul>
 </main>
 
 <!-- ======================= Resume ======================= -->
@@ -111,7 +115,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.2.1';
+const APP_VERSION = '2.3.0';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -182,7 +186,12 @@ const DEFAULT_SOURCES = [
   { id: 'news_ssc', name: 'News: SSC technical', sector: 'Govt' },
   { id: 'news_bank_it', name: 'News: IBPS/Bank IT Officer', sector: 'Govt' },
   { id: 'news_state_psc', name: 'News: State PSC programmer/IT', sector: 'Govt' },
+  { id: 'news_def_iaf', name: 'Defence: Air Force (AFCAT/NCC/GATE)', sector: 'Govt' },
+  { id: 'news_def_army', name: 'Defence: Army (CDS/TGC/SSC Tech/TA)', sector: 'Govt' },
+  { id: 'news_def_navy', name: 'Defence: Navy (INET/SSC/Naval Architect)', sector: 'Govt' },
+  { id: 'news_def_cg_capf', name: 'Defence: Coast Guard & CAPF AC', sector: 'Govt' },
   { id: 'news_psu_get', name: 'News: PSU Engineer Trainee', sector: 'Govt' },
+  { id: 'news_defence', name: 'News: Defence R&D / DPSU', sector: 'Govt' },
   { id: 'linkedin', name: 'LinkedIn (guest search)', sector: 'Private' }
 ];
 const FALLBACK_CFG = {
@@ -195,7 +204,13 @@ const FALLBACK_CFG = {
     'scientist/engineer', 'scientist / engineer', 'scientific officer', 'it officer', 'specialist officer', 'technical officer',
     'trainee engineer', 'project engineer', 'management trainee', 'technical graduate course', 'tgc', 'afcat', 'ssc tech',
     'short service commission', 'technical entry'],
-  exclude_title_keywords: ['senior', 'sr', 'sr.', 'lead', 'principal', 'manager', 'architect', 'director', 'intern',
+  officer_entry_keywords: ['afcat', 'air force common admission test', 'ncc special entry', 'ncc entry', 'gate entry', 'flying branch',
+    'ground duty', 'cds', 'combined defence services', 'tgc', 'technical graduate course', 'ssc tech', 'ssc technical', 'ssc (tech)',
+    'short service commission', 'territorial army', 'inet', 'indian navy entrance test', 'ssc executive', 'ssc officer', 'ssc it',
+    'executive branch', 'naval architect', 'assistant commandant', 'capf', 'capf ac', 'central armed police forces'],
+  exclude_title_keywords: ['senior', 'sr', 'sr.', 'lead', 'principal', 'manager', 'solution architect', 'solutions architect',
+    'software architect', 'director', 'intern', 'agniveer', 'agnipath', 'navik', 'yantrik', 'airmen', 'group x', 'group y',
+    'constable', 'soldier', 'sailor', '10+2', 'nda', 'national defence academy', 'tradesman',
     'iii', 'l3', 'level 3', 'level-3', 'iv', 'l4', 'level 4',
     'answer key', 'admit card', 'result', 'results', 'response sheet', 'selection panel', 'shortlisted', 'shortlist',
     'merit list', 'syllabus', 'exam city', 'eligible/ineligible', 'ineligible', 'eligible list', 'list of candidates',
@@ -209,7 +224,9 @@ const FALLBACK_CFG = {
     'full stack developer', 'full-stack developer', 'java developer', 'python developer', 'application developer', 'web developer', 'developer'],
   priority_keywords: ['drdo', 'rac', 'defence', 'defense', 'ada', 'hal', 'hindustan aeronautics', 'bel', 'bharat electronics', 'bdl',
     'bharat dynamics', 'beml', 'midhani', 'grse', 'mazagon', 'goa shipyard', 'cochin shipyard', 'ordnance', 'indian army', 'indian navy',
-    'indian air force', 'afcat', 'tgc', 'ssc tech', 'short service commission', 'coast guard', 'brahmos', 'dpsu'],
+    'indian air force', 'afcat', 'tgc', 'ssc tech', 'short service commission', 'coast guard', 'brahmos', 'dpsu',
+    'dgqa', 'military engineer services', 'mes', 'cds', 'combined defence services', 'inet', 'territorial army',
+    'assistant commandant', 'capf', 'naval architect'],
   other_disciplines: ['civil', 'mechanical', 'electrical', 'chemical', 'aeronautical', 'architecture', 'horticulture',
     'agriculture', 'dental', 'ayurveda', 'ayush', 'homoeopathy', 'unani', 'veterinary', 'pharmacy', 'nursing', 'medical'],
   linkedin_keywords: ['Software Engineer fresher', 'SDE 1', 'Junior Software Engineer', 'QA Engineer', 'Technical Support Engineer', 'Systems Analyst'],
@@ -287,26 +304,37 @@ function roleName(j) {
     .replace(/\b20\d\d\b/g, '').replace(/\s{2,}/g, ' ').replace(/^[\s,:-]+|[\s,:-]+$/g, '');
   return out.length >= 4 ? out : t;
 }
-const isHigh = j => (j.priority || (j.sector === 'Private' ? 'high' : 'low')) === 'high';
+/* Category drives the filter pills. The backend sets j.category from 2.3.0; older feed items are classified here
+   with the same rule: Private -> private_sde; officer-entry keyword in title/org -> defence_officer; else govt_tech. */
+function jobCat(j) {
+  if (j.category) return j.category;
+  if (j.sector === 'Private') return 'private_sde';
+  return kwHit(normQuotes(j.title + ' ' + (j.org || '')).toLowerCase(), cfg('officer_entry_keywords')) ? 'defence_officer' : 'govt_tech';
+}
+const isHigh = j => (j.priority || (j.sector === 'Private' || jobCat(j) === 'defence_officer' ? 'high' : 'low')) === 'high';
 
-function visibleJobs() {
+const CHIP_LABELS = { all: 'All', private: 'Private SDE', govt: 'Govt Tech', defence: 'Defence Officers', saved: 'Saved', applied: 'Applied' };
+
+function visibleJobs(which = chip) {
   if (!feed) return [];
   const excl = cfg('exclude_title_keywords'), noise = cfg('non_target_post_keywords');
+  const officer = cfg('officer_entry_keywords') || [];
   const srcOn = cfg('sources_enabled') || {}, secOn = cfg('sectors_enabled') || {};
   const today = todayISO();
   const q = query.toLowerCase();
   const list = feed.jobs.filter(j => {
     const st = jobStatus[j.id] || {};
-    const roles = j.sector === 'Private' ? (cfg('private_role_keywords') || cfg('role_keywords')) : cfg('role_keywords');
-    if (chip === 'hidden') return st.hidden;
+    const roles = j.sector === 'Private' ? (cfg('private_role_keywords') || cfg('role_keywords')) : [...cfg('role_keywords'), ...officer];
+    const cat = jobCat(j);
+    if (which === 'hidden') return st.hidden;
     if (st.hidden) return false;
-    if (chip === 'priority' && !isHigh(j)) return false;
-    if (chip === 'saved' && !st.saved) return false;
-    if (chip === 'applied' && !st.applied) return false;
-    if (chip === 'govt' && j.sector !== 'Govt') return false;
-    if (chip === 'private' && j.sector !== 'Private') return false;
+    if (which === 'saved' && !st.saved) return false;
+    if (which === 'applied' && !st.applied) return false;
+    if (which === 'private' && cat !== 'private_sde') return false;
+    if (which === 'govt' && cat !== 'govt_tech') return false;
+    if (which === 'defence' && cat !== 'defence_officer') return false;
     if (q && !(j.title + ' ' + j.org + ' ' + companyName(j)).toLowerCase().includes(q)) return false;
-    if (chip === 'saved' || chip === 'applied') return true;     // never hide your own picks
+    if (which === 'saved' || which === 'applied') return true;     // never hide your own picks
     if (secOn[j.sector] === false || srcOn[j.source_id] === false) return false;
     if (settings.hideExpired && j.deadline && j.deadline < today) return false;
     const t = normQuotes(j.title).toLowerCase();
@@ -315,6 +343,7 @@ function visibleJobs() {
     if (!titleRole && kwHit(t, noise)) return false;
     const role = titleRole || (j.sector === 'Govt' && kwHit(normQuotes(j.title + ' ' + (j.summary || '')).toLowerCase(), roles));
     if (!role) return false;
+    if (cat === 'defence_officer') return true;           // officer entries take any graduate branch
     const others = (cfg('other_disciplines') || []).filter(k => kwRe(k).test(t));
     if (others.length && !kwHit(t, cfg('my_branch_aliases'))) return false;   // e.g. "Scientist B (Horticulture)"
     return true;
@@ -323,64 +352,103 @@ function visibleJobs() {
   return list.sort((x, y) => (isHigh(y) - isHigh(x)) || String(y.first_seen).localeCompare(String(x.first_seen)));
 }
 
-function deadlineBadge(iso) {
-  if (!iso) return '<span class="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">No deadline found</span>';
+/* ---------- compact card chips ---------- */
+const CHIP_TONE = {
+  hi: 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200',
+  def: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200',
+  sde: 'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300',
+  ok: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+  warn: 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+  bad: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300',
+  mute: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+  gone: 'bg-slate-100 text-slate-400 line-through dark:bg-slate-800 dark:text-slate-500'
+};
+const pill = (text, tone = 'mute', title = '') =>
+  `<span class="whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium ${CHIP_TONE[tone]}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`;
+
+function deadlineChip(iso) {
+  // No date found is NOT the same as "open": the notice may have closed. Say so instead of guessing.
+  if (!iso) return pill('Deadline: ?', 'mute', 'No last date found in the listing - check the notice');
   const days = Math.round((new Date(iso + 'T23:59:59') - new Date()) / 86400000);
-  const label = new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-  let cls = 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300';
-  if (days < 0) cls = 'bg-slate-200 text-slate-500 line-through dark:bg-slate-800 dark:text-slate-500';
-  else if (days <= 3) cls = 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300';
-  else if (days <= 7) cls = 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300';
-  const left = days < 0 ? 'closed' : days === 0 ? 'today' : days + 'd left';
-  return `<span class="rounded-md px-2 py-0.5 text-xs font-medium ${cls}">Last date ${esc(label)} · ${left}</span>`;
+  const label = new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  if (days < 0) return pill(`Closed ${label}`, 'gone');
+  const left = days === 0 ? 'today' : days + 'd';
+  return pill(`Deadline: ${label} · ${left}`, days <= 3 ? 'bad' : days <= 7 ? 'warn' : 'ok');
 }
+const deadlineBadge = deadlineChip;   // older callers (tailor sheet)
+
+function catChip(j) {
+  const cat = jobCat(j), high = isHigh(j);
+  if (cat === 'private_sde') {
+    const loc = String(j.location || '');
+    const where = /remote|work from home|wfh/i.test(loc + ' ' + j.title) ? 'Remote' : (loc.split(',')[0].trim() || 'On-site');
+    return pill(`SDE • ${where}`, 'sde', loc);
+  }
+  if (cat === 'defence_officer') return pill('Defence • Officer entry', 'def');
+  return pill(`Govt • ${high ? 'High Fit' : 'Low Fit'}`, high ? 'hi' : 'mute', high ? 'Defence R&D / DPSU or priority keyword' : 'Not a defence organisation');
+}
+
+function degreeChip(j) {
+  const d = String(j.degree || '');
+  if (/^(B\.Tech|Any graduate)/.test(d)) return pill('B.Tech ✓', 'ok', d);
+  if (/^Diploma/.test(d)) return pill('Diploma/ITI?', 'warn', d);
+  if (/^PG/.test(d)) return pill('PG degree?', 'warn', d);
+  return '';                                           // "Not stated" -> no chip, details are in Tailor
+}
+
+function ageChip(text) {
+  const t = String(text || '');
+  let m = t.match(/(\d{2})\s*(?:-|–|to)\s*(\d{2})\s*(?:years|yrs)?/i);
+  if (m && +m[1] < +m[2] && +m[2] <= 60) return pill(`Age ${m[1]}–${m[2]}`, 'mute', t);
+  m = t.match(/(?:upto|up to|max(?:imum)?|not (?:more|exceed)[a-z ]*?)\s*(\d{2})/i);
+  return m ? pill(`Age ≤ ${m[1]}`, 'mute', t) : '';
+}
+
+const ICON = {
+  tailor: '<svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  save: f => `<svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="${f ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
+  applied: f => `<svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${f ? 2.6 : 2}" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>`,
+  more: '<svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>'
+};
+const iconBtn = (act, id, svg, label, on, onCls) =>
+  `<button data-act="${act}" data-id="${esc(id)}" aria-label="${label}" title="${label}" aria-pressed="${on ? 'true' : 'false'}"
+     class="grid h-9 w-9 shrink-0 place-items-center rounded-lg border ${on ? onCls : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'} active:scale-95">${svg}</button>`;
 
 function jobCard(j) {
   const st = jobStatus[j.id] || {};
   const isNew = prevSeen && j.first_seen > prevSeen;
-  const sectorCls = j.sector === 'Govt'
-    ? 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300'
-    : 'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300';
-  // Green only when the notice positively accepts B.Tech. "Diploma/ITI mentioned - check if B.Tech is
-  // accepted" also contains "B.Tech", which made it green before.
-  const degreeOk = /^(B\.Tech|Any graduate)/.test(j.degree || '');
-  const degreeCls = degreeOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400';
   const applyUrl = j.is_news && j.official_url ? j.official_url : j.url;
   const applyLabel = j.is_news && !j.official_url ? 'Read notice' : 'Apply';
   const det = j.details || {};
-  const detLine = [det.posts?.[0] ? `Post: ${det.posts[0]}` : '', det.vacancies ? `${det.vacancies} vacancies` : '']
-    .filter(Boolean).join(' · ');
   const high = isHigh(j);
-  const prioBadge = high
-    ? `<span class="rounded-md bg-amber-100 px-2 py-0.5 font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">★ ${j.sector === 'Govt' ? 'Defence' : 'SDE'}</span>`
-    : '<span class="rounded-md bg-slate-100 px-2 py-0.5 text-slate-500 dark:bg-slate-800 dark:text-slate-400">Low priority</span>';
   const snippet = j.snippet || (j.summary && !String(j.title).includes(j.summary.slice(0, 40)) ? j.summary : '');
+  const chips = [
+    catChip(j),
+    deadlineChip(j.deadline),
+    degreeChip(j),
+    det.vacancies ? pill(`${det.vacancies} posts`) : '',
+    /gate/i.test(j.notes || '') ? pill('GATE', 'warn', j.notes) : '',
+    ageChip(det.age_limit),
+    isNew ? '<span class="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">NEW</span>' : ''
+  ].filter(Boolean).join('');
+  const meta = [j.source, j.posted ? 'posted ' + j.posted : '', j.is_news && !j.official_url ? 'apply link is in the article' : '']
+    .filter(Boolean).join(' · ');
   return `
-  <li id="job-${esc(j.id)}" class="rounded-2xl border bg-white p-4 shadow-sm dark:bg-slate-900 ${high ? 'border-slate-200 dark:border-slate-800' : 'border-slate-200/70 opacity-80 dark:border-slate-800/70'}">
-    <div class="flex items-center gap-2 text-xs">
-      <span class="rounded-md px-2 py-0.5 font-semibold ${sectorCls}">${j.sector === 'Govt' ? 'GOVT' : 'PRIVATE'}</span>
-      ${prioBadge}
-      <span class="flex-1"></span>
-      ${isNew ? '<span class="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">NEW</span>' : ''}
-    </div>
-    <p class="mt-2 truncate text-sm font-bold text-indigo-700 dark:text-indigo-300">${esc(companyName(j))}</p>
+  <li id="job-${esc(j.id)}" class="rounded-xl border bg-white p-3 shadow-sm dark:bg-slate-900 ${high ? 'border-slate-200 dark:border-slate-800' : 'border-slate-200/70 opacity-85 dark:border-slate-800/70'}">
+    <p class="truncate text-xs font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">${esc(companyName(j))}</p>
     <h3 class="text-[15px] font-semibold leading-snug">${esc(roleName(j))}</h3>
-    ${snippet ? `<p class="mt-1 line-clamp-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">${esc(snippet)}</p>` : ''}
-    <div class="mt-2 flex flex-wrap gap-1.5">${deadlineBadge(j.deadline)}</div>
-    <p class="mt-2 text-xs ${degreeCls}">${esc(j.degree || 'Degree not stated')}</p>
-    ${j.notes ? `<p class="mt-1 text-xs text-amber-700 dark:text-amber-400">${esc(j.notes)}</p>` : ''}
-    ${detLine ? `<p class="mt-1 text-xs text-slate-600 dark:text-slate-300">${esc(detLine)}</p>` : ''}
-    ${det.age_limit ? `<p class="mt-1 text-xs text-slate-600 dark:text-slate-300">${esc(det.age_limit)}</p>` : ''}
-    ${j.is_news && !j.official_url ? '<p class="mt-1 text-xs text-slate-500">News source: the official apply link is inside the article.</p>' : ''}
-    <p class="mt-1 truncate text-[11px] text-slate-400">${esc(j.source)}${j.location ? ' · ' + esc(j.location) : ''}${j.posted ? ' · posted ' + esc(j.posted) : ''}</p>
-    <div class="mt-3 grid grid-cols-4 gap-2 text-sm">
+    <div class="mt-1.5 flex flex-wrap gap-1">${chips}</div>
+    ${snippet ? `<p class="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">${esc(snippet)}</p>` : ''}
+    <p class="mt-1 truncate text-[10px] text-slate-400">${esc(meta)}</p>
+    <div class="mt-2 flex items-center gap-1.5">
       <a href="${esc(applyUrl)}" target="_blank" rel="noopener noreferrer" data-act="open" data-id="${esc(j.id)}"
-         class="col-span-2 rounded-xl bg-indigo-600 py-2 text-center font-semibold text-white active:bg-indigo-700">${applyLabel} ↗</a>
-      <button data-act="save" data-id="${esc(j.id)}" class="rounded-xl border py-2 font-medium ${st.saved ? 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200' : 'border-slate-200 dark:border-slate-700'}">${st.saved ? 'Saved' : 'Save'}</button>
-      <button data-act="applied" data-id="${esc(j.id)}" class="rounded-xl border py-2 font-medium ${st.applied ? 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' : 'border-slate-200 dark:border-slate-700'}">${st.applied ? 'Applied ✓' : 'Applied'}</button>
+         class="h-9 flex-1 rounded-lg bg-indigo-600 text-center text-sm font-semibold leading-9 text-white active:bg-indigo-700">${applyLabel} ↗</a>
+      ${iconBtn('tailor', j.id, ICON.tailor, 'Tailor resume', false, '')}
+      ${iconBtn('save', j.id, ICON.save(st.saved), st.saved ? 'Saved' : 'Save', st.saved, 'border-amber-400 bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300')}
+      ${iconBtn('applied', j.id, ICON.applied(st.applied), st.applied ? 'Applied' : 'Mark applied', st.applied, 'border-emerald-400 bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300')}
+      ${iconBtn('more', j.id, ICON.more, 'More', false, '')}
     </div>
-    <div class="mt-2 flex items-center gap-4 text-xs text-slate-500">
-      <button data-act="tailor" data-id="${esc(j.id)}" class="mr-auto rounded-lg bg-indigo-50 px-3 py-1.5 font-semibold text-indigo-700 active:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300">Tailor resume</button>
+    <div data-more="${esc(j.id)}" hidden class="mt-2 flex items-center justify-end gap-4 text-xs text-slate-500">
       ${j.official_url && j.official_url !== applyUrl ? `<a href="${esc(j.official_url)}" target="_blank" rel="noopener noreferrer">Notice ↗</a>` : ''}
       <button data-act="copylink" data-id="${esc(j.id)}">Copy link</button>
       <button data-act="hide" data-id="${esc(j.id)}">${st.hidden ? 'Unhide' : 'Hide'}</button>
@@ -398,16 +466,15 @@ function renderJobs() {
   }
   if (currentTab === 'jobs') $('#hdr-title').textContent = 'Jobs';
 
-  const counts = { priority: 0, all: 0, govt: 0, private: 0, saved: 0, applied: 0, hidden: 0 };
-  const savedChip = chip;
-  for (const c of Object.keys(counts)) { chip = c; counts[c] = visibleJobs().length; }
-  chip = savedChip;
-  const labels = { priority: '★ Priority', all: 'All', govt: 'Govt', private: 'SDE', saved: 'Saved', applied: 'Applied', hidden: 'Hidden' };
-  $('#job-chips').innerHTML = Object.keys(labels).map(c => `
-    <button data-chip="${c}" class="shrink-0 rounded-full border px-3 py-1.5 text-sm ${chip === c
+  if (!(chip in CHIP_LABELS) && chip !== 'hidden') chip = 'all';
+  const counts = {};
+  for (const c of [...Object.keys(CHIP_LABELS), 'hidden']) counts[c] = visibleJobs(c).length;
+  $('#job-chips').innerHTML = Object.entries(CHIP_LABELS).map(([c, label]) => `
+    <button data-chip="${c}" class="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium ${chip === c
       ? 'border-indigo-600 bg-indigo-600 text-white'
       : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}">
-      ${labels[c]} <span class="opacity-70">${counts[c]}</span></button>`).join('');
+      ${label} <span class="opacity-70">${counts[c]}</span></button>`).join('')
+    + (chip === 'hidden' ? `<button data-chip="all" class="shrink-0 rounded-full border border-indigo-600 bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white">Hidden ${counts.hidden} ✕</button>` : '');
 
   const notice = $('#feed-notice');
   if (feedError && !feed) {
@@ -421,10 +488,12 @@ function renderJobs() {
   }
 
   const list = visibleJobs();
-  $('#job-list').innerHTML = list.length ? list.map(jobCard).join('') : (feed ? `
-    <li class="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700">
+  const hiddenLink = feed && chip !== 'hidden' && counts.hidden
+    ? `<li class="pt-1 text-center"><button data-chip-link="hidden" class="text-xs text-slate-500 underline">Show hidden (${counts.hidden})</button></li>` : '';
+  $('#job-list').innerHTML = (list.length ? list.map(jobCard).join('') : (feed ? `
+    <li class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700">
       ${chip === 'all' && !query ? 'No open matches right now. New ones arrive every 3 hours.' : 'Nothing here.'}
-    </li>` : '');
+    </li>` : '')) + hiddenLink;
 
   const unseen = feed ? feed.jobs.filter(j => prevSeen && j.first_seen > prevSeen && !(jobStatus[j.id] || {}).hidden).length : 0;
   document.title = unseen ? `(${unseen}) JobRadar` : 'JobRadar';
@@ -441,14 +510,22 @@ function setStatus(id, key) {
 
 $('#job-chips').addEventListener('click', e => {
   const b = e.target.closest('[data-chip]');
-  if (b) { chip = b.dataset.chip; renderJobs(); }
+  if (b) { chip = b.dataset.chip; renderJobs(); window.scrollTo(0, 0); }
 });
 $('#job-search').addEventListener('input', e => { query = e.target.value.trim(); renderJobs(); });
+$('#btn-search').addEventListener('click', () => {
+  const s = $('#job-search');
+  s.hidden = !s.hidden;
+  if (s.hidden) { if (query) { s.value = ''; query = ''; renderJobs(); } } else s.focus();
+});
 $('#job-list').addEventListener('click', e => {
+  const h = e.target.closest('[data-chip-link]');
+  if (h) { chip = h.dataset.chipLink; renderJobs(); window.scrollTo(0, 0); return; }
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const id = b.dataset.id, act = b.dataset.act;
   if (act === 'open') return;          // native link
+  if (act === 'more') { const m = $(`[data-more="${CSS.escape(id)}"]`); if (m) m.hidden = !m.hidden; return; }
   if (act === 'save') setStatus(id, 'saved');
   if (act === 'applied') setStatus(id, 'applied');
   if (act === 'hide') { setStatus(id, 'hidden'); toast((jobStatus[id] || {}).hidden ? 'Hidden' : 'Restored'); }
@@ -1842,9 +1919,206 @@ async function handlePdf(file) {
     pdfError = pdfErrorMessage(e);
   } finally {
     pdfBusy = false;
+    if (pdfDraft) { try { mined = mineFields(mineResume(pdfDraft.text), 'pdf'); } catch (e) { console.warn('resume mining failed', e); } }
     renderResume();
     if (pdfDraft) $('#r-pdf-preview')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
+}
+
+/* =====================================================================
+   RESUME -> VAULT MINING
+   Pulls form facts out of resume text with regexes. Nothing leaves the phone. Every value is shown
+   for review (editable, with a checkbox) before "Sync to Vault" writes it; then vaultSave() encrypts.
+   ===================================================================== */
+let mined = null;   // { from, rows: [{ sec, label, value, current, checked }] } - memory only, cleared after sync
+
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
+function parseMonthYear(s, end) {
+  s = String(s || '').trim().toLowerCase();
+  if (/present|current|now|till date|ongoing/.test(s)) { const d = new Date(); return d.getFullYear() * 12 + d.getMonth(); }
+  let m = s.match(/([a-z]{3,9})\.?\s*'?(\d{2,4})/);
+  if (m) { const mo = MONTHS[m[1].slice(0, 3)]; let y = +m[2]; if (y < 100) y += 2000; if (mo != null) return y * 12 + mo; }
+  m = s.match(/(\d{1,2})\s*[/.-]\s*(\d{4})/);
+  if (m) return +m[2] * 12 + (+m[1] - 1);
+  m = s.match(/(20\d\d|19\d\d)/);
+  return m ? +m[1] * 12 + (end ? 11 : 0) : null;
+}
+const DATE_RANGE_RE = /((?:[A-Za-z]{3,9}\.?\s*'?\d{2,4})|(?:\d{1,2}\s*[/.-]\s*\d{4})|(?:20\d\d|19\d\d))\s*(?:-|–|—|to|till)\s*((?:[A-Za-z]{3,9}\.?\s*'?\d{2,4})|(?:\d{1,2}\s*[/.-]\s*\d{4})|(?:20\d\d|19\d\d)|present|current|now|till date|ongoing)/i;
+const fmtMonths = n => { const y = Math.floor(n / 12), m = n % 12; return [y ? `${y} year${y > 1 ? 's' : ''}` : '', m ? `${m} month${m > 1 ? 's' : ''}` : ''].filter(Boolean).join(' ') || 'Less than 1 month'; };
+
+function resumeSections(md) {
+  const secs = { _top: [] }; let cur = '_top';
+  for (const raw of String(md).split('\n')) {
+    const line = raw.trim();
+    const h = line.match(/^##\s+(.+)/);
+    if (h) { cur = h[1].toLowerCase().replace(/[^a-z ]/g, '').trim(); secs[cur] = secs[cur] || []; continue; }
+    if (line) secs[cur].push(line);
+  }
+  return secs;
+}
+const secLines = (secs, re) => Object.entries(secs).filter(([k]) => re.test(k)).flatMap(([, v]) => v);
+
+/** Returns { 'Section|Label': value } for everything it can find. Exported for tests via window. */
+function mineResume(md) {
+  const text = String(md || ''), flat = text.replace(/\s+/g, ' ');
+  const secs = resumeSections(text), out = {};
+  const put = (sec, label, v) => { v = String(v ?? '').replace(/\s+/g, ' ').trim(); if (v) out[`${sec}|${label}`] = v; };
+
+  // --- contact
+  const nameLine = text.match(/^#\s+(.+)$/m)?.[1]?.trim();
+  if (nameLine && /^[A-Za-z][A-Za-z .'-]{2,40}$/.test(nameLine) && nameLine.split(/\s+/).length <= 5)
+    put('Personal', 'Full name', nameLine === nameLine.toUpperCase() ? nameLine.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()) : nameLine);
+  put('Personal', 'Email', flat.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/)?.[0]);
+  const ph = flat.match(/(?:\+?91[\s-]*)?(?<![\d])([6-9]\d{2}[\s-]?\d{3}[\s-]?\d{4}|[6-9]\d{4}[\s-]?\d{5})(?!\d)/);
+  if (ph) put('Personal', 'Phone', '+91-' + ph[1].replace(/\D/g, ''));
+  const li = flat.match(/(?:https?:\/\/)?(?:[a-z]{2,3}\.)?linkedin\.com\/in\/([A-Za-z0-9_-]+)/i);
+  if (li) put('Personal', 'LinkedIn', `https://www.linkedin.com/in/${li[1]}`);
+  const gh = flat.match(/(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9-]+)/i);
+  if (gh) put('Personal', 'GitHub', `https://github.com/${gh[1]}`);
+  // city: a short "City, State" chunk on the contact line(s)
+  for (const l of secs._top.slice(0, 4)) {
+    for (const part of l.replace(/^#.*$/, '').split(/[·|•]|\s{2,}/)) {
+      const p = part.trim();
+      if (p && /^[A-Z][A-Za-z .]+,\s*[A-Z][A-Za-z .]+$/.test(p) && p.length <= 40 && !/@|\d|http|linkedin|github/i.test(p)) { put('Personal', 'Current city', p); break; }
+    }
+    if (out['Personal|Current city']) break;
+  }
+
+  // --- education
+  const edu = secLines(secs, /educat|academic|qualif/);
+  const eduLines = edu.length ? edu : text.split('\n');
+  const segs = eduLines.flatMap(l => l.split(/\s+[·|•;]\s+/)).map(s => s.replace(/^[-*]\s*/, '').trim()).filter(Boolean);
+  const DEG_RE = /\b(B\.?\s?Tech|B\.?\s?E\b|Bachelor of (Technology|Engineering)|BCA|MCA|M\.?\s?Tech|B\.?\s?Sc)/i;
+  const SCHOOL_RE = /\b(XII|12th|X|10th|Class\s*1[02]|HSC|SSC|Secondary|Matric\w*|Intermediate|AISS?CE)\b/i;
+  const degIdx = eduLines.findIndex(l => DEG_RE.test(l));
+  if (degIdx >= 0) {
+    // The degree often spans two lines ("Bachelor of Technology in IT" / "College, University | 2021 - 2025 | CGPA 9.0")
+    const next = eduLines[degIdx + 1] || '';
+    const block = eduLines[degIdx] + (next && !DEG_RE.test(next) && !SCHOOL_RE.test(next) && !/^#/.test(next) ? ' | ' + next : '');
+    const degSeg = block.replace(/^[-*]\s*/, '');
+    const parts = degSeg.split(/\s*[|·•,;]\s*|\s+[-–—]\s+(?=[A-Z])/).map(s => s.replace(/[()]/g, '').trim()).filter(Boolean);
+    const deg = degSeg.match(/\b(B\.?\s?Tech|B\.?\s?E\b|Bachelor of (?:Technology|Engineering)|BCA|MCA|M\.?\s?Tech|B\.?\s?Sc)/i)[1];
+    put('B.Tech', 'Degree', /tech|technology/i.test(deg) && !/^m/i.test(deg) ? 'B.Tech' : /^b\.?\s?e|engineering/i.test(deg) ? 'B.E.' : deg.toUpperCase().replace(/\s/g, ''));
+    const br = degSeg.match(/(Computer Science(?:\s*(?:&|and)\s*Engineering)?|Information Technology|\bCSE\b|\bIT\b(?=[\s,)]))/i)
+      || flat.match(/(Computer Science(?:\s*(?:&|and)\s*Engineering)?|Information Technology)/i);
+    if (br) put('B.Tech', 'Branch', /^cse$/i.test(br[1]) ? 'Computer Science & Engineering' : /^it$/i.test(br[1]) ? 'Information Technology' : br[1].replace(/\s+and\s+/i, ' & '));
+    const uni = parts.find(p => /University|Vidyapeeth|\bRTU\b|\bAKTU\b|\bVTU\b/.test(p) && !DEG_RE.test(p));
+    if (uni) put('B.Tech', 'University', uni.replace(/\s*\d{4}.*$/, ''));
+    const col = parts.find(p => /Institute|College|\bIIT\b|\bNIT\b|\bIIIT\b|School of Engineering/.test(p) && !/University/.test(p) && !DEG_RE.test(p));
+    if (col) put('B.Tech', 'College', col.replace(/\s*\d{4}.*$/, ''));
+    else if (uni && /Institute|College|IIT|NIT/.test(uni)) put('B.Tech', 'College', uni);
+    const rng = degSeg.match(/((?:19|20)\d\d)\s*(?:-|–|—|to)\s*((?:19|20)\d\d|present)/i);
+    if (rng) { put('B.Tech', 'Duration', `${rng[1]} – ${rng[2]}`); if (/\d/.test(rng[2])) put('B.Tech', 'Passing year', rng[2]); }
+    else { const y = degSeg.match(/(?:class of|batch|expected|graduat\w*|passing)?\s*\(?((?:19|20)\d\d)\)?/i); if (y) put('B.Tech', 'Passing year', y[1]); }
+  }
+  const cg = flat.match(/\b(?:CGPA|C\.G\.P\.A|GPA|CPI|OGPA)\b\s*(?:of|:|-)?\s*([0-9](?:\.\d{1,2})?)\s*(?:\/\s*(10|4))?/i)
+    || flat.match(/\b([0-9]\.\d{1,2})\s*\/\s*10\b/);
+  if (cg) put('B.Tech', 'CGPA', `${cg[1]} / ${cg[2] || 10}`);
+  const school = (re, sec) => {
+    const s = segs.find(x => re.test(x));
+    if (!s) return;
+    const pct = s.match(/(\d{2}(?:\.\d{1,2})?)\s*%/) || s.match(/(?:CGPA|GPA)\s*:?\s*(\d{1,2}(?:\.\d{1,2})?)/i);
+    if (pct) put(sec, 'Percentage', pct[0].includes('%') ? `${pct[1]}%` : `${pct[1]} CGPA`);
+    const board = [...s.matchAll(/\b(CBSE|ICSE|ISC|IB|NIOS|(?:[A-Z][a-z]+\s)?State Board|RBSE|BSEB|[A-Z]{2,4}BSE|[A-Z][a-z]+ Board)\b/g)]
+      .map(m => m[1]).find(b => !/^(HSC|SSC)$/.test(b));
+    if (board) put(sec, 'Board', board);
+    const yr = s.match(/\b((?:19|20)\d\d)\b/); if (yr) put(sec, 'Year', yr[1]);
+  };
+  school(/\b(XII|12th|Class\s*12|Senior Secondary|Higher Secondary|HSC|Intermediate|AISSCE|ISC)\b/i, 'Class 12');
+  school(/\b(X|10th|Class\s*10|Matriculation|Matric|AISSE)\b(?!\s*I)|(?<!Senior |Higher )\bSecondary\b|\bSSC\b(?!\s*(?:CGL|JE|tech))/i, 'Class 10');
+
+  // --- skills: prefer the Skills section so a word in a bullet ("regression") doesn't become a skill
+  const skillText = secLines(secs, /skill|competenc|technolog|tools/).join(' ') || flat;
+  const noJsSuffix = skillText.replace(/\b\w+\.js\b/gi, ' ');           // "Node.js" is not JavaScript-the-skill
+  const skills = SKILLS.filter(([label, re]) => re.test(label === 'JavaScript' ? noJsSuffix : skillText)).map(([label]) => label);
+  if (skills.length) put('Experience', 'Skills', skills.join(', '));
+
+  // --- certifications
+  const certs = secLines(secs, /certif|courses|licen/)
+    .flatMap(l => l.replace(/^[-*]\s*/, '').split(/\s+[·|•;]\s+|;\s*/)).map(s => s.trim()).filter(s => s.length > 2 && s.length < 120);
+  if (certs.length) put('Experience', 'Certifications', certs.join('; '));
+
+  // --- experience: roles from "### Title, Company (dates)" / "Title at Company | dates" lines
+  const expLines = secLines(secs, /experience|employment|work|internship/);
+  const roles = [];
+  for (const raw of expLines) {
+    const l = raw.replace(/^#{3,}\s*/, '');
+    if (/^[-*]\s/.test(raw)) continue;
+    const dr = l.match(DATE_RANGE_RE);
+    if (!dr && !/^###/.test(raw)) continue;
+    const head = l.replace(/\(?\s*$/, '').replace(DATE_RANGE_RE, '').replace(/[()|·,–—-]+\s*$/, '').trim();
+    let title = head, company = '';
+    const m = head.match(/^(.+?)\s*(?:,|\bat\b|@|\||–|—| - )\s*(.+)$/i);
+    if (m) { title = m[1].trim(); company = m[2].replace(/[()]/g, '').trim(); }
+    const start = dr ? parseMonthYear(dr[1], false) : null, end = dr ? parseMonthYear(dr[2], true) : null;
+    roles.push({ line: l.trim(), title, company, start, end, current: !!dr && /present|current|now|till date|ongoing/i.test(dr[2]),
+      intern: /intern|trainee|apprentice/i.test(title) });
+  }
+  if (roles.length) {
+    const cur = roles.find(r => r.current) || null;
+    if (cur) { put('Experience', 'Current designation', cur.title); put('Experience', 'Current company', cur.company); put('Experience', 'Current role', cur.line); }
+    const prev = roles.find(r => r !== cur);
+    if (prev) put('Experience', 'Previous role', prev.line);
+    const months = roles.filter(r => !r.intern && r.start != null && r.end != null && r.end >= r.start)
+      .reduce((n, r) => n + (r.end - r.start + 1), 0);
+    if (months) put('Experience', 'Total experience', fmtMonths(Math.min(months, 600)) + ' (excl. internships)');
+  }
+  return out;
+}
+
+const TEMPLATE_DEFAULTS = new Map(VAULT_TEMPLATE.flatMap(([sec, fields]) => fields.map(([label, v]) => [`${sec}|${label}`, v])));
+const isPlaceholder = (key, v) => !String(v || '').trim() || /YOUR_|example\.com|X{4,}|your-handle|REPLACE:|Sample /i.test(v) || TEMPLATE_DEFAULTS.get(key) === v;
+function vaultLookup(sec, label) {
+  const s = vault.sections.find(x => x.title.toLowerCase() === sec.toLowerCase());
+  return { s, f: s?.fields.find(x => x.label.toLowerCase() === label.toLowerCase()) };
+}
+function mineFields(found, from) {
+  const rows = Object.entries(found).map(([key, value]) => {
+    const [sec, label] = key.split('|');
+    const current = vaultLookup(sec, label).f?.value || '';
+    const same = current.trim().toLowerCase() === value.trim().toLowerCase();
+    return { sec, label, value, current, same, checked: !same && isPlaceholder(key, current) };
+  });
+  return rows.length ? { from, rows } : { from, rows: [], empty: true };
+}
+async function syncMinedToVault() {
+  if (!vault || !mined) return 0;
+  let n = 0;
+  for (const r of mined.rows) {
+    if (!r.checked || !r.value.trim()) continue;
+    let { s, f } = vaultLookup(r.sec, r.label);
+    if (!s) { s = { id: uid(), title: r.sec, open: false, fields: [] }; vault.sections.push(s); }
+    if (!f) { f = { id: uid(), label: r.label, value: '' }; s.fields.push(f); }
+    f.value = r.value.trim(); n++;
+  }
+  if (n) await vaultSave();        // AES-256-GCM when a passphrase is set
+  return n;
+}
+function minedHTML() {
+  if (!mined) return '';
+  if (mined.empty) return `<section class="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+      No vault details recognised in this resume. <button data-ract="minedclose" class="ml-1 underline">Close</button></section>`;
+  const n = mined.rows.filter(r => r.checked).length;
+  const enc = vaultEncrypted();
+  return `
+    <section id="r-mined" class="rounded-2xl border border-indigo-200 bg-white p-4 dark:border-indigo-900 dark:bg-slate-900">
+      <div class="flex items-center gap-2"><h2 class="font-semibold">Extracted details</h2>
+        <span class="text-xs text-slate-500">from ${mined.from === 'pdf' ? 'the PDF' : 'your master resume'}</span>
+        <button data-ract="minedclose" aria-label="Close" class="ml-auto rounded p-1 text-slate-400">✕</button></div>
+      <p class="mt-1 text-xs text-slate-500">Ticked rows overwrite the vault value. Empty or sample vault values are ticked for you; fields you already filled are not. Edit anything that looks wrong.</p>
+      <ul class="mt-2 divide-y divide-slate-100 dark:divide-slate-800">${mined.rows.map((r, i) => `
+        <li class="flex items-start gap-2 py-2">
+          <input type="checkbox" data-mchk="${i}" ${r.checked ? 'checked' : ''} ${r.same ? 'disabled' : ''} class="mt-6 h-5 w-5 shrink-0 accent-indigo-600" aria-label="Sync ${esc(r.label)}">
+          <label class="min-w-0 flex-1 text-xs"><span class="font-medium text-slate-700 dark:text-slate-200">${esc(r.label)}</span>
+            <span class="text-slate-400"> · ${esc(r.sec)}</span>
+            <input data-mval="${i}" value="${esc(r.value)}" class="mt-0.5 w-full rounded-lg border border-slate-200 bg-transparent px-2 py-1.5 text-sm dark:border-slate-700">
+            <span class="mt-0.5 block truncate text-[11px] ${r.same ? 'text-emerald-600' : 'text-slate-400'}">${r.same ? 'Already in vault' : r.current ? 'Vault now: ' + esc(r.current) : 'Vault now: empty'}</span>
+          </label>
+        </li>`).join('')}</ul>
+      ${enc ? '' : '<p class="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">Your vault has no passphrase, so it is stored unencrypted. Set one in the Vault tab to get AES-256 encryption.</p>'}
+      <button data-ract="minedsync" id="r-mined-sync" ${n ? '' : 'disabled'} class="mt-3 w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white disabled:opacity-40">
+        ${enc ? '🔒 ' : ''}Sync ${n} field${n === 1 ? '' : 's'} to Vault</button>
+    </section>`;
 }
 
 /* --- Resume tab --- */
@@ -1876,6 +2150,7 @@ function renderResume() {
           <button data-ract="discardpdf" class="rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700">Discard</button>
         </div></div>` : ''}
     </section>
+    ${minedHTML()}
 
     <section class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
       <div class="flex items-center"><h2 class="font-semibold">Master resume</h2>
@@ -1889,6 +2164,7 @@ function renderResume() {
       <textarea id="r-master" rows="18" spellcheck="false" class="mt-3 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs leading-relaxed dark:border-slate-700">${esc(master)}</textarea>
       <div class="mt-2 flex flex-wrap gap-2 text-sm">
         <button data-ract="copymaster" class="rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700">Copy</button>
+        <button data-ract="minemaster" class="rounded-xl border border-indigo-300 px-3 py-2 font-medium text-indigo-700 dark:border-indigo-800 dark:text-indigo-300">Extract details → Vault</button>
         <label class="cursor-pointer rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700">Import .md / .txt
           <input id="r-import" type="file" accept=".md,.txt,text/plain,text/markdown" class="hidden"></label>
         <span id="r-saved" class="self-center text-xs text-slate-400">${vault.resume.updated ? 'Saved ' + esc(timeAgo(vault.resume.updated)) : ''}</span>
@@ -1937,6 +2213,7 @@ function renderResume() {
 let resumeTimer;
 $('#view-resume').addEventListener('input', e => {
   if (e.target.id === 'r-pdf-preview' && pdfDraft) { pdfDraft.text = e.target.value; return; }
+  if (e.target.dataset.mval != null && mined) { mined.rows[+e.target.dataset.mval].value = e.target.value; return; }
   if (e.target.id !== 'r-master' || !vault) return;
   vault.resume.master = e.target.value;
   vault.resume.updated = new Date().toISOString();
@@ -1954,6 +2231,12 @@ $('#view-resume').addEventListener('drop', e => {
 $('#view-resume').addEventListener('change', async e => {
   if (!vault) return;
   if (e.target.id === 'resumePdfInput') { const f = e.target.files[0]; e.target.value = ''; return handlePdf(f); }
+  if (e.target.dataset.mchk != null && mined) {
+    mined.rows[+e.target.dataset.mchk].checked = e.target.checked;
+    const n = mined.rows.filter(r => r.checked).length, b = $('#r-mined-sync');
+    if (b) { b.disabled = !n; b.textContent = `${vaultEncrypted() ? '🔒 ' : ''}Sync ${n} field${n === 1 ? '' : 's'} to Vault`; }
+    return;
+  }
   if (e.target.id === 'r-provider') {
     const p = e.target.value;
     $('#r-ai-fields').hidden = p === 'none';
@@ -1986,7 +2269,17 @@ $('#view-resume').addEventListener('click', async e => {
       pdfDraft = null;
       renderResume();
       toast(vaultEncrypted() ? 'Saved to vault (AES-256 encrypted)' : 'Saved, but the vault is NOT encrypted: set a passphrase in Vault');
-    } else if (act === 'discardpdf') { pdfDraft = null; pdfError = ''; renderResume(); }
+    } else if (act === 'discardpdf') { pdfDraft = null; pdfError = ''; mined = null; renderResume(); }
+    else if (act === 'minemaster') {
+      if (/YOUR_SURNAME|REPLACE:/.test(vault.resume.master)) throw new Error('This is still the sample resume. Upload or paste yours first.');
+      mined = mineFields(mineResume(vault.resume.master), 'master'); renderResume();
+      $('#r-mined')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    } else if (act === 'minedclose') { mined = null; renderResume(); }
+    else if (act === 'minedsync') {
+      const n = await syncMinedToVault();
+      mined = null; renderResume();
+      toast(!n ? 'Nothing selected' : vaultEncrypted() ? `${n} fields saved to vault (AES-256 encrypted)` : `${n} fields saved, but the vault is NOT encrypted`);
+    }
     else if (act === 'saveai') { vault.ai = readAi(); await vaultSave(); status.textContent = 'Saved.'; status.className = 'text-xs text-emerald-600'; }
     else if (act === 'testai') {
       vault.ai = readAi(); await vaultSave();
@@ -2079,6 +2372,7 @@ function renderSettings() {
   $('#view-settings').innerHTML =
     card('Filters', `
       ${ta('f-sde', 'Private: SDE role keywords (only these match)', cfg('private_role_keywords'), 5)}
+      ${ta('f-officer', 'Defence officer entries (Defence Officers tab)', cfg('officer_entry_keywords'), 4)}
       ${ta('f-prio', 'Govt: high-priority (defence) keywords', cfg('priority_keywords'), 5)}
       ${ta('f-roles', 'Govt role keywords (one per line)', cfg('role_keywords'), 6)}
       ${ta('f-excl', 'Exclude if the title contains', cfg('exclude_title_keywords'))}
@@ -2189,6 +2483,7 @@ $('#view-settings').addEventListener('click', async e => {
     if (act === 'savefilters') {
       Object.assign(settings.overrides, {
         private_role_keywords: lines($('#f-sde')), priority_keywords: lines($('#f-prio')),
+        officer_entry_keywords: lines($('#f-officer')),
         role_keywords: lines($('#f-roles')), exclude_title_keywords: lines($('#f-excl')),
         non_target_post_keywords: lines($('#f-noise')), my_branch_aliases: lines($('#f-branch')),
         other_disciplines: lines($('#f-other')),
@@ -2242,6 +2537,8 @@ function showTab(tab) {
   });
   $('#hdr-title').textContent = { jobs: 'Jobs', resume: 'Resume & Tailoring', vault: 'Form Vault', settings: 'Settings' }[tab];
   $('#btn-refresh').hidden = tab !== 'jobs';
+  $('#btn-search').hidden = tab !== 'jobs';
+  $('#jobs-bar').hidden = tab !== 'jobs';
   if (tab === 'vault') renderVault();
   if (tab === 'resume') renderResume();
   if (tab === 'settings') renderSettings();
