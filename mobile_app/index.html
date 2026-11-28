@@ -111,7 +111,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.2.1';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -210,7 +210,6 @@ const FALLBACK_CFG = {
   priority_keywords: ['drdo', 'rac', 'defence', 'defense', 'ada', 'hal', 'hindustan aeronautics', 'bel', 'bharat electronics', 'bdl',
     'bharat dynamics', 'beml', 'midhani', 'grse', 'mazagon', 'goa shipyard', 'cochin shipyard', 'ordnance', 'indian army', 'indian navy',
     'indian air force', 'afcat', 'tgc', 'ssc tech', 'short service commission', 'coast guard', 'brahmos', 'dpsu'],
-  notify_low_priority: false,
   other_disciplines: ['civil', 'mechanical', 'electrical', 'chemical', 'aeronautical', 'architecture', 'horticulture',
     'agriculture', 'dental', 'ayurveda', 'ayush', 'homoeopathy', 'unani', 'veterinary', 'pharmacy', 'nursing', 'medical'],
   linkedin_keywords: ['Software Engineer fresher', 'SDE 1', 'Junior Software Engineer', 'QA Engineer', 'Technical Support Engineer', 'Systems Analyst'],
@@ -218,7 +217,9 @@ const FALLBACK_CFG = {
 };
 
 /* ---------- state ---------- */
-let settings = Object.assign({ feedUrl: './data/jobs.json', hideExpired: true, vapidKey: '', overrides: {} }, store.get(K.settings, {}));
+let settings = Object.assign({ feedUrl: './data/jobs.json', hideExpired: true, overrides: {} }, store.get(K.settings, {}));
+delete settings.vapidKey;                               // notifications were removed in 2.2.1
+delete settings.overrides?.notify_low_priority;
 let jobStatus = store.get(K.status, {});           // id -> {saved, applied, hidden}
 let feed = null, feedError = '', feedFromCache = false, loading = false;
 let prevSeen = store.get(K.lastSeen, '');
@@ -245,7 +246,6 @@ async function loadFeed(manual = false) {
     feed = data;
     feedError = '';
     feedFromCache = res.headers.get('x-jr-cache') === '1';
-    if (!settings.vapidKey && feed.push_public_key) { settings.vapidKey = feed.push_public_key; saveSettings(); }
     if (manual) toast(feedFromCache ? 'Offline: showing saved feed' : 'Feed updated');
   } catch (e) {
     feedError = e.message || String(e);
@@ -1700,9 +1700,26 @@ $('#sheet-body').addEventListener('click', async e => {
 let pdfjs = null, pdfDraft = null, pdfBusy = false, pdfError = '', pdfProgress = '';
 async function loadPdfJs() {
   if (pdfjs) return pdfjs;
-  const lib = await import('./vendor/pdfjs/pdf.min.mjs');
+  let lib;
+  try {
+    lib = await import('./vendor/pdfjs/pdf.min.mjs');
+  } catch (e) {
+    console.error('pdf.js import failed', e);
+    throw new Error('Could not load the PDF reader. Check your internet connection and try again (it is downloaded once, then works offline).');
+  }
   lib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.min.mjs', location.href).href;
   return (pdfjs = lib);
+}
+// Turn pdf.js / browser errors into messages a person can act on.
+function pdfErrorMessage(e) {
+  const name = e?.name || '', msg = String(e?.message || e || '');
+  if (name === 'PasswordException' || /password/i.test(msg))
+    return 'This PDF is password-protected. Open it, save a copy without a password (Print → Save as PDF works), then upload that copy.';
+  if (name === 'InvalidPDFException' || /invalid pdf|bad xref|startxref|not a pdf/i.test(msg))
+    return 'This file is not a valid or complete PDF. Re-export it from Word/Google Docs and try again.';
+  if (/worker|failed to fetch|networkerror|loading chunk/i.test(msg))
+    return 'The PDF reader could not start. Check your internet connection and try again.';
+  return msg || 'Could not read this PDF.';
 }
 // pdf.js returns positioned text runs; rebuild reading-order lines from their y/x coordinates.
 function linesFromItems(items) {
@@ -1762,29 +1779,54 @@ async function extractPdf(file, onProgress) {
   if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') throw new Error('Please choose a PDF file.');
   if (file.size > 15 * 1024 * 1024) throw new Error('This PDF is larger than 15 MB.');
   const lib = await loadPdfJs();
-  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false,
-    disableFontFace: true, useSystemFonts: false, enableXfa: false }).promise;
-  const n = doc.numPages, pages = [];
+  let loadingTask = null, pdfDoc = null;
   try {
-    for (let p = 1; p <= n; p++) {
-      onProgress?.(p, n);
-      const page = await doc.getPage(p);
-      pages.push(linesFromItems((await page.getTextContent()).items));
-      page.cleanup();
+    const arrayBuffer = await file.arrayBuffer();
+    loadingTask = lib.getDocument({ data: new Uint8Array(arrayBuffer), isEvalSupported: false,
+      disableFontFace: true, useSystemFonts: false, enableXfa: false });
+    pdfDoc = await loadingTask.promise;                       // the PDFDocumentProxy
+    const numPages = pdfDoc.numPages, pages = [], badPages = [];
+    for (let i = 1; i <= pdfDoc.numPages; i++) {
+      onProgress?.(i, numPages);
+      let page = null;
+      try {
+        page = await pdfDoc.getPage(i);
+        pages.push(linesFromItems((await page.getTextContent()).items));
+      } catch (pageErr) {                                     // one damaged page should not lose the rest
+        console.warn(`PDF page ${i} failed`, pageErr);
+        badPages.push(i);
+        pages.push([]);
+      } finally {
+        try { page?.cleanup?.(); } catch {}
+      }
     }
-  } finally { await doc.destroy(); }
-  const text = linesToMarkdown(pages);
-  const words = (text.match(/[A-Za-z0-9][\w+#./-]*/g) || []).length;
-  if (words < 40) throw new Error(`Only ${words} words found. This looks like a scanned (image) PDF; there is no OCR here. Export a text PDF from Word/Google Docs, or paste the text below.`);
-  return { text, pages: n, words, name: file.name, at: new Date().toISOString() };
+    if (badPages.length === numPages) throw new Error('None of the pages could be read. The PDF may be damaged; re-export it and try again.');
+    const text = linesToMarkdown(pages);
+    const words = (text.match(/[A-Za-z0-9][\w+#./-]*/g) || []).length;
+    if (words < 40) throw new Error(`Only ${words} words found. This looks like a scanned (image-only) PDF, and this app has no OCR. Export a text PDF from Word/Google Docs, or paste your resume into the Master resume box below.`);
+    return { text, pages: numPages, words, name: file.name, at: new Date().toISOString(), badPages };
+  } catch (e) {
+    throw new Error(pdfErrorMessage(e));
+  } finally {
+    // pdf.js 6 removed PDFDocumentProxy.destroy(); the loading task owns the worker now.
+    // Cleanup must never throw: an error here used to replace a successful extraction.
+    try {
+      if (pdfDoc && typeof pdfDoc.destroy === 'function') await pdfDoc.destroy();
+      else if (loadingTask && typeof loadingTask.destroy === 'function') await loadingTask.destroy();
+    } catch (cleanupErr) {
+      console.warn('PDF cleanup failed (ignored)', cleanupErr);
+    }
+  }
 }
 function pdfStatusHTML() {
   if (pdfBusy) return `<div class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
       <svg class="h-5 w-5 animate-spin text-indigo-600" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" class="opacity-25"/><path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
       ${esc(pdfProgress || 'Loading PDF reader…')}</div>`;
-  if (pdfError) return `<p class="text-sm text-red-600">${esc(pdfError)}</p>`;
+  if (pdfError) return `<div class="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
+      <b>Couldn’t import this PDF.</b> ${esc(pdfError)}</div>`;
   if (pdfDraft) return `<span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-      ✓ PDF Extracted: ${pdfDraft.pages} page${pdfDraft.pages > 1 ? 's' : ''}, ${pdfDraft.words} words</span>`;
+      ✓ PDF Extracted: ${pdfDraft.pages} page${pdfDraft.pages > 1 ? 's' : ''}, ${pdfDraft.words} words</span>
+      ${pdfDraft.badPages?.length ? `<p class="mt-1 text-xs text-amber-700 dark:text-amber-400">Page${pdfDraft.badPages.length > 1 ? 's' : ''} ${pdfDraft.badPages.join(', ')} could not be read; check the text below.</p>` : ''}`;
   return '';
 }
 async function handlePdf(file) {
@@ -1797,8 +1839,7 @@ async function handlePdf(file) {
       const s = $('#r-pdf-status'); if (s) s.innerHTML = pdfStatusHTML();
     });
   } catch (e) {
-    pdfError = e?.name === 'PasswordException' ? 'This PDF is password-protected. Remove the password and try again.'
-      : e?.name === 'InvalidPDFException' ? 'This file is not a valid PDF.' : (e?.message || String(e));
+    pdfError = pdfErrorMessage(e);
   } finally {
     pdfBusy = false;
     renderResume();
@@ -2034,15 +2075,11 @@ function renderSettings() {
     return '<span class="text-xs text-slate-400">–</span>';
   };
   const failedList = sourceList().filter(s => s.ok === false).map(s => `<li><b>${esc(s.name)}</b>: ${esc(s.error)}</li>`).join('');
-  const pushState = !('PushManager' in window) ? 'Not supported in this browser'
-    : Notification.permission === 'denied' ? 'Blocked: allow notifications for this site in Chrome settings'
-    : Notification.permission === 'granted' ? 'Permission granted' : 'Not enabled yet';
 
   $('#view-settings').innerHTML =
     card('Filters', `
       ${ta('f-sde', 'Private: SDE role keywords (only these match)', cfg('private_role_keywords'), 5)}
       ${ta('f-prio', 'Govt: high-priority (defence) keywords', cfg('priority_keywords'), 5)}
-      ${toggle('f-notifylow', 'Also send alerts for low-priority jobs', !!cfg('notify_low_priority'))}
       ${ta('f-roles', 'Govt role keywords (one per line)', cfg('role_keywords'), 6)}
       ${ta('f-excl', 'Exclude if the title contains', cfg('exclude_title_keywords'))}
       ${ta('f-noise', 'Non-target posts (excluded unless a role keyword also matches)', cfg('non_target_post_keywords'), 3)}
@@ -2052,7 +2089,7 @@ function renderSettings() {
         <input id="f-exp" type="number" min="0" max="30" value="${esc(cfg('max_experience_years'))}" class="w-20 rounded-xl border border-slate-200 bg-transparent px-3 py-1.5 text-right dark:border-slate-700"></label>
       ${toggle('f-hideexp', 'Hide jobs whose last date has passed', settings.hideExpired)}
       <div class="flex flex-wrap gap-2">${btn('savefilters', 'Save filters', true)}${btn('resetfilters', 'Reset to backend defaults')}</div>`,
-      'Applied instantly to this phone. They can only narrow the feed; to widen what the scraper collects or alerts on, use Sync to backend.') +
+      'Applied instantly to this phone. They can only narrow the feed; to widen what the scraper collects, use Sync to backend.') +
 
     card('Sources', `
       <div class="grid grid-cols-2 gap-2">
@@ -2066,18 +2103,6 @@ function renderSettings() {
       ${ta('f-rss', 'Extra RSS feeds (e.g. Google Alerts → RSS)', cfg('custom_rss'), 2)}
       <div class="flex flex-wrap gap-2">${btn('savesources', 'Save sources', true)}</div>`,
       `Health is from the last scraper run (${esc(timeAgo(feed?.generated_at))}). LinkedIn often blocks cloud servers.`) +
-
-    card('Notifications', `
-      <p class="text-sm">Status: <b>${esc(pushState)}</b></p>
-      <label class="block text-sm font-medium">VAPID public key
-        <input id="n-vapid" value="${esc(settings.vapidKey)}" placeholder="Filled from the feed once the secret exists" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs dark:border-slate-700"></label>
-      <div class="flex flex-wrap gap-2">${btn('enablepush', 'Enable on this phone', true)}${btn('testlocal', 'Test notification')}</div>
-      <div id="sub-box" hidden>
-        <p class="text-xs text-slate-500">Copy this and save it as the GitHub secret <code>WEB_PUSH_SUBSCRIPTIONS</code>. Repeat if you reinstall the app or clear site data.</p>
-        <textarea id="sub-json" readonly rows="4" class="mt-1 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-[11px] dark:border-slate-700"></textarea>
-        ${btn('copysub', 'Copy subscription', true)}
-      </div>`,
-      'Web Push wakes your phone even when the app is closed. Telegram is used as a fallback if configured on the backend.') +
 
     card('Sync to backend (GitHub)', `
       <div class="grid grid-cols-2 gap-2">
@@ -2144,27 +2169,6 @@ async function runScraper() {
   if (res.status !== 204) throw new Error(`Dispatch failed (HTTP ${res.status})`);
 }
 
-const b64uToBytes = s => { const p = '='.repeat((4 - s.length % 4) % 4); return unb64((s + p).replace(/-/g, '+').replace(/_/g, '/')); };
-
-async function enablePush() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('Push is not supported here. Use Chrome on Android.');
-  const key = $('#n-vapid').value.trim() || settings.vapidKey;
-  if (!key) throw new Error('No VAPID public key yet. Add the VAPID secrets, run the scraper once, then refresh.');
-  settings.vapidKey = key; saveSettings();
-  const perm = await Notification.requestPermission();
-  if (perm !== 'granted') throw new Error('Notification permission was not granted');
-  const reg = await navigator.serviceWorker.ready;
-  let sub = await reg.pushManager.getSubscription();
-  const want = b64uToBytes(key);
-  if (sub) {
-    const have = new Uint8Array(sub.options.applicationServerKey || []);
-    if (have.length !== want.length || have.some((v, i) => v !== want[i])) { await sub.unsubscribe(); sub = null; }
-  }
-  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
-  $('#sub-box').hidden = false;
-  $('#sub-json').value = JSON.stringify(sub);
-}
-
 $('#view-settings').addEventListener('change', e => {
   const id = e.target.id || '';
   if (id.startsWith('src-')) {
@@ -2185,7 +2189,6 @@ $('#view-settings').addEventListener('click', async e => {
     if (act === 'savefilters') {
       Object.assign(settings.overrides, {
         private_role_keywords: lines($('#f-sde')), priority_keywords: lines($('#f-prio')),
-        notify_low_priority: $('#f-notifylow').checked,
         role_keywords: lines($('#f-roles')), exclude_title_keywords: lines($('#f-excl')),
         non_target_post_keywords: lines($('#f-noise')), my_branch_aliases: lines($('#f-branch')),
         other_disciplines: lines($('#f-other')),
@@ -2198,14 +2201,6 @@ $('#view-settings').addEventListener('click', async e => {
       settings.overrides.linkedin_keywords = lines($('#f-li')).slice(0, 8);
       settings.overrides.custom_rss = lines($('#f-rss')).filter(u => /^https?:\/\//.test(u));
       saveSettings(); renderSettings(); toast('Sources saved. Sync to apply on the backend.');
-    } else if (act === 'enablepush') {
-      b.disabled = true; await enablePush(); toast('Subscribed. Now copy it into GitHub.');
-    } else if (act === 'testlocal') {
-      if (Notification.permission !== 'granted') throw new Error('Enable notifications first');
-      const reg = await navigator.serviceWorker.ready;
-      await reg.showNotification('JobRadar', { body: 'Notifications work on this phone.', icon: './icons/icon-192.png', badge: './icons/badge-96.png', tag: 'local-test' });
-    } else if (act === 'copysub') {
-      copyText($('#sub-json').value, 'Subscription copied');
     } else if (act === 'savegh') {
       saveGhFromForm(); toast('Saved');
     } else if (act === 'pushsettings') {
@@ -2279,7 +2274,11 @@ if ('serviceWorker' in navigator) {
   }).catch(err => console.warn('SW registration failed', err));
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloading) { reloading = true; location.reload(); } });
-  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'OPEN_TAB') showTab(e.data.tab || 'jobs'); });
+  // Notifications were removed: drop any push subscription this phone made earlier, so nothing can be sent to it.
+  navigator.serviceWorker.ready
+    .then(reg => reg.pushManager?.getSubscription())
+    .then(sub => sub?.unsubscribe())
+    .catch(() => {});
 }
 
 /* ---------- boot ---------- */
