@@ -115,7 +115,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.3.5';
+const APP_VERSION = '2.3.6';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1299,6 +1299,83 @@ function downloadText(name, text, type = 'text/markdown') {
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }
 
+/* ---------- ATS-friendly resume HTML (print / Save as PDF) ----------
+   Single column, real text (no images, tables, columns or icons), standard fonts, section headings as text:
+   what applicant tracking systems parse most reliably. Input is the same Markdown the tailor produces. */
+const RESUME_CSS = `
+  .rz { font-family: Arial, Helvetica, "Liberation Sans", sans-serif; color: #000; background: #fff;
+        font-size: 10.5pt; line-height: 1.38; max-width: 190mm; margin: 0 auto; }
+  .rz h1 { font-size: 18pt; margin: 0 0 2pt; letter-spacing: .2pt; }
+  .rz .contact { margin: 0 0 6pt; font-size: 9.5pt; }
+  .rz h2 { font-size: 11pt; text-transform: uppercase; letter-spacing: .6pt; margin: 10pt 0 3pt;
+           padding-bottom: 1.5pt; border-bottom: 0.75pt solid #000; break-after: avoid; page-break-after: avoid; }
+  .rz h3 { font-size: 10.5pt; margin: 6pt 0 1pt; break-after: avoid; page-break-after: avoid; }
+  .rz p { margin: 0 0 3pt; }
+  .rz ul { margin: 0 0 4pt; padding-left: 14pt; }
+  .rz li { margin: 0 0 1.5pt; break-inside: avoid; page-break-inside: avoid; }
+  .rz a { color: #000; text-decoration: none; }`;
+function mdInline(t) {
+  return esc(t)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\((?:https?:\/\/)?([^)]+)\)/g, '$1 ($2)');         // links as visible text: ATS can't click
+}
+function resumeHTML(md) {
+  const out = []; let list = false, inHeader = false;
+  const closeList = () => { if (list) { out.push('</ul>'); list = false; } };
+  for (const raw of String(md || '').replace(/\r/g, '').split('\n')) {
+    const line = raw.trim();
+    if (!line) { closeList(); continue; }
+    let m;
+    if ((m = line.match(/^#\s+(.+)/))) { closeList(); out.push(`<h1>${mdInline(m[1])}</h1>`); inHeader = true; continue; }
+    if ((m = line.match(/^##\s+(.+)/))) { closeList(); out.push(`<h2>${mdInline(m[1])}</h2>`); inHeader = false; continue; }
+    if ((m = line.match(/^#{3,}\s+(.+)/))) { closeList(); out.push(`<h3>${mdInline(m[1])}</h3>`); continue; }
+    if ((m = line.match(/^[-*•]\s+(.+)/))) { if (!list) { out.push('<ul>'); list = true; } out.push(`<li>${mdInline(m[1])}</li>`); continue; }
+    closeList();
+    if (inHeader) { out.push(`<p class="contact">${mdInline(line)}</p>`); continue; }
+    if ((m = line.match(/^([^:]{2,40}):\s+(.+)$/)) && !/https?$/i.test(m[1])) { out.push(`<p><strong>${mdInline(m[1])}:</strong> ${mdInline(m[2])}</p>`); continue; }
+    out.push(`<p>${mdInline(line)}</p>`);
+  }
+  closeList();
+  return out.join('\n');
+}
+function resumeDocument(md, title) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title><style>@page { size: A4; margin: 12mm 14mm; } body { margin: 0; padding: 12mm 0; background: #fff; }
+@media print { body { padding: 0; } }${RESUME_CSS}</style></head><body><main class="rz">${resumeHTML(md)}</main></body></html>`;
+}
+/* Prints from THIS page with a print stylesheet instead of a popup or iframe: popups are blocked in the installed
+   PWA, and Chrome on Android prints the parent page when an iframe calls print(). The PDF keeps real, selectable text. */
+function printResume(md, title) {
+  if (/YOUR_SURNAME|REPLACE:/.test(md) && !confirm('This still contains sample text (YOUR_SURNAME / REPLACE:). Print anyway?')) return false;
+  if (typeof window.print !== 'function') {          // some in-app browsers have no print: hand over a file instead
+    downloadText(`${title}.html`, resumeDocument(md, title), 'text/html');
+    toast('Printing is not available here: saved an .html file. Open it in Chrome and print to PDF.');
+    return false;
+  }
+  $('#print-root')?.remove(); $('#print-style')?.remove();
+  const style = document.createElement('style');
+  style.id = 'print-style';
+  style.textContent = `@media screen { #print-root { display: none !important; } }
+    @media print {
+      @page { size: A4; margin: 12mm 14mm; }
+      html, body { background: #fff !important; padding: 0 !important; margin: 0 !important; }
+      body > *:not(#print-root) { display: none !important; }
+      #print-root { display: block !important; }
+    }${RESUME_CSS}`;
+  const root = document.createElement('div');
+  root.id = 'print-root';
+  root.innerHTML = `<main class="rz">${resumeHTML(md)}</main>`;
+  document.head.appendChild(style);
+  document.body.appendChild(root);
+  const prevTitle = document.title;
+  document.title = title;                            // Chrome uses the page title as the PDF file name
+  let done = false;
+  const cleanup = () => { if (done) return; done = true; document.title = prevTitle; root.remove(); style.remove(); };
+  window.addEventListener('afterprint', cleanup, { once: true });
+  setTimeout(() => { window.print(); setTimeout(cleanup, 1500); }, 50);   // print() blocks on desktop; Android returns early
+  return true;
+}
+
 const cleanTitle = t => String(t || '').replace(/^(recruitment\s+(to|for)\s+the\s+posts?\s+of|inviting\s+(online\s+)?applications\s+for(\s+the\s+posts?\s+of)?)\s*/i, '')
   .replace(/\s*[-–:|].*(recruitment|notification|apply|vacanc).*$/i, '').slice(0, 90).trim();
 const listJoin = a => a.length <= 1 ? (a[0] || '') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
@@ -1677,10 +1754,13 @@ async function renderTailor() {
     </section>
 
     <section class="space-y-2 rounded-2xl border border-indigo-200 bg-white p-4 dark:border-indigo-900 dark:bg-slate-900">
+      <button data-tact="copytailored" class="w-full rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white active:bg-indigo-700">Copy tailored resume</button>
       <div class="grid grid-cols-2 gap-2">
-        <button data-tact="copytailored" class="rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white active:bg-indigo-700">Copy tailored resume</button>
-        <button data-tact="downloadmd" class="rounded-xl border border-indigo-300 py-3 text-sm font-semibold text-indigo-700 dark:border-indigo-800 dark:text-indigo-300">Download Markdown</button>
+        <button data-tact="downloadmd" class="rounded-xl border border-indigo-300 py-2.5 text-sm font-semibold text-indigo-700 dark:border-indigo-800 dark:text-indigo-300">Download Markdown (.md)</button>
+        <button data-tact="printpdf" class="rounded-xl border border-indigo-300 py-2.5 text-sm font-semibold text-indigo-700 dark:border-indigo-800 dark:text-indigo-300">Print / Save as PDF</button>
       </div>
+      <p class="text-xs text-slate-500">PDF: in the print dialog choose <b>Save as PDF</b>, paper <b>A4</b>. Single-column, plain text, so ATS can read it.
+        <button data-tact="downloadhtml" class="font-medium text-indigo-700 underline dark:text-indigo-300">Download .html</button></p>
       <div class="grid grid-cols-2 gap-2 text-sm">
         <button data-tact="copyprompt" class="rounded-xl border border-slate-200 py-2 font-medium dark:border-slate-700">Copy AI prompt</button>
         <button data-tact="ai" ${tailorBusy ? 'disabled' : ''} class="rounded-xl border py-2 font-medium ${aiReady ? 'border-indigo-300 text-indigo-700 dark:border-indigo-800 dark:text-indigo-300' : 'border-slate-200 text-slate-400 dark:border-slate-700'}">${tailorBusy ? 'Generating…' : 'Generate with AI'}</button>
@@ -1692,6 +1772,7 @@ async function renderTailor() {
     ${s.ai ? `<section class="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
       <div class="flex items-center gap-3"><h3 class="font-semibold">AI version</h3>
         <button data-tact="downloadai" class="ml-auto text-xs font-semibold text-indigo-700 dark:text-indigo-300">Download .md</button>
+        <button data-tact="printai" class="text-xs font-semibold text-indigo-700 dark:text-indigo-300">Print / PDF</button>
         <button data-tact="copyai" class="text-xs font-semibold text-indigo-700 dark:text-indigo-300">Copy${s.aiFlags.length ? ` (${s.aiFlags.length} unverified)` : ''}</button></div>
       <div id="t-ai-flags">${flagsHTML(s.aiFlags, 'no numbers, employers, degrees or skills outside your resume and vault')}</div>
       <textarea id="t-ai" rows="12" class="w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs dark:border-slate-700">${esc(s.ai)}</textarea>
@@ -1758,6 +1839,15 @@ $('#sheet-body').addEventListener('click', async e => {
       const name = `Resume_${slug(companyName(tailorJob))}_${slug(roleName(tailorJob))}${act === 'downloadai' ? '_AI' : ''}.md`;
       downloadText(name, act === 'downloadai' ? s.ai : s.tailored);
       toast(`Saved ${name}`);
+    }
+    else if (act === 'printpdf' || act === 'printai' || act === 'downloadhtml') {
+      const ai = act === 'printai';
+      if (ai && s.aiFlags.length && !confirm(`The AI version has ${s.aiFlags.length} claim(s) not found in your resume or vault. Print it anyway?`)) return;
+      const title = `Resume_${slug(companyName(tailorJob))}_${slug(roleName(tailorJob))}${ai ? '_AI' : ''}`;
+      const md = ai ? s.ai : s.tailored;
+      if (act === 'downloadhtml') { downloadText(`${title}.html`, resumeDocument(md, title), 'text/html'); toast(`Saved ${title}.html`); }
+      else printResume(md, title);
+      saveTailorHistory();
     }
     else if (act === 'copyai') copyText(s.ai, s.aiFlags.length ? `Copied. ${s.aiFlags.length} claim(s) still unverified` : 'AI version copied');
     else if (act === 'copyprompt') {
@@ -2093,7 +2183,7 @@ function vaultLookup(sec, label) {
   return { s, f: s?.fields.find(x => x.label.toLowerCase() === label.toLowerCase()) };
 }
 function mineFields(found, from) {
-  const rows = Object.entries(found).map(([key, value]) => {
+  const rows = Object.entries(found).filter(([key]) => !vaultProtected(...key.split('|'))).map(([key, value]) => {
     const [sec, label] = key.split('|');
     const current = vaultLookup(sec, label).f?.value || '';
     const same = current.trim().toLowerCase() === value.trim().toLowerCase();
@@ -2101,11 +2191,17 @@ function mineFields(found, from) {
   });
   return rows.length ? { from, rows } : { from, rows: [], empty: true };
 }
+/* Form-only vault data that a resume never contains: roll/registration numbers, GATE details, parents' names,
+   personal IDs and the pre-written screening answers. Resume sync must never write these, whatever the parser
+   returns, so the autofill userscript keeps filling them from what you typed. */
+const VAULT_PROTECTED_SECTIONS = /^(gate|screening answers)$/i;
+const VAULT_PROTECTED_LABELS = /roll|registration|father|mother|date of birth|\bdob\b|gender|category|pwbd|nationality|address|pin code|aadhaar|\bpan\b|passport|backlog|why apply|notice period|relocation|ctc|shift|bond|about me|strength|weakness|career goal/i;
+const vaultProtected = (sec, label) => VAULT_PROTECTED_SECTIONS.test(sec) || VAULT_PROTECTED_LABELS.test(label);
 async function syncMinedToVault() {
   if (!vault || !mined) return 0;
   let n = 0;
   for (const r of mined.rows) {
-    if (!r.checked || !r.value.trim()) continue;
+    if (!r.checked || !r.value.trim() || vaultProtected(r.sec, r.label)) continue;
     let { s, f } = vaultLookup(r.sec, r.label);
     if (!s) { s = { id: uid(), title: r.sec, open: false, fields: [] }; vault.sections.push(s); }
     if (!f) { f = { id: uid(), label: r.label, value: '' }; s.fields.push(f); }
