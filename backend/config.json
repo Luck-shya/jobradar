@@ -1,0 +1,48 @@
+{
+  "_comment": "Backend defaults. The phone app can override these keys by committing config/settings.json.",
+  "max_experience_years": 2,
+  "max_post_age_days": 21,
+  "min_score": 5,
+  "sectors_enabled": { "Govt": true, "Private": true },
+  "sources_enabled": {
+    "isro": true, "news_drdo": true, "news_nic": true, "news_upsc": true, "news_ssc": true,
+    "news_bank_it": true, "news_state_psc": true, "news_psu_get": true, "linkedin": true
+  },
+  "linkedin_keywords": [
+    "Software Engineer fresher", "SDE 1", "Junior Software Engineer",
+    "QA Engineer", "Technical Support Engineer", "Systems Analyst"
+  ],
+  "custom_rss": [],
+  "role_keywords": [
+    "software engineer", "software developer", "sde", "sde-1", "sde 1", "sde i",
+    "junior software engineer", "associate software engineer", "graduate engineer trainee",
+    "engineer trainee", "developer", "programmer", "assistant programmer",
+    "qa", "qa engineer", "quality assurance", "test engineer", "software tester", "sdet", "automation tester",
+    "technical support", "tech support", "support engineer", "application support",
+    "systems analyst", "system analyst", "it analyst",
+    "scientist b", "scientist 'b'", "scientist-b", "scientist/engineer", "scientist / engineer",
+    "scientist", "scientific officer", "it officer", "specialist officer", "technical officer"
+  ],
+  "tech_keywords": [
+    "computer science", "information technology", "cse", "software", "python", "java", "c++",
+    "javascript", "sql", "selenium", "testing", "linux", "networking", "cloud", "aws", "api"
+  ],
+  "my_branch_aliases": ["computer science", "computer", "cse", "information technology", "software", "i.t."],
+  "other_disciplines": [
+    "civil", "mechanical", "electrical", "chemical", "metallurgy", "metallurgical", "aeronautical",
+    "aerospace", "architecture", "refrigeration", "naval", "production", "mining", "textile",
+    "agricultural", "biotechnology", "physics", "chemistry", "mathematics", "geology", "medical"
+  ],
+  "exclude_title_keywords": [
+    "senior", "sr", "sr.", "lead", "principal", "staff engineer", "manager", "architect", "director",
+    "head", "vp", "intern", "internship",
+    "answer key", "admit card", "result", "results", "response sheet", "selection panel",
+    "shortlisted", "short-listed", "screened", "schedule of interview", "interview schedule",
+    "call letter", "merit list", "syllabus", "cut off", "cutoff", "exam date", "exam pattern"
+  ],
+  "non_target_post_keywords": [
+    "driver", "cook", "fireman", "nurse", "medical officer", "pharmacist", "teacher",
+    "rajbhasha", "translation officer", "stenographer", "accounts officer", "legal", "registrar",
+    "junior research fellow", "jrf", "technician", "draughtsman", "multi-tasking", "upper division clerk"
+  ]
+}
