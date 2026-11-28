@@ -894,6 +894,8 @@ def evaluate(job: Job, cfg: dict, today: date | None = None) -> Job:
 
     job.degree_info, notes = detect_degree(blob)
     job.notes = "; ".join(dict.fromkeys(filter(None, [job.notes, *notes])))
+    if pay := extract_pay(f"{job.title} {job.jd or job.description}"):
+        job.details = {**(job.details or {}), "pay": pay}
     if not job.deadline:
         dl = extract_deadline(blob, row_mode=job.row_mode)
         job.deadline = dl.isoformat() if dl else ""
@@ -1100,6 +1102,51 @@ _POST_RE = re.compile(r"(?:name\s+of\s+(?:the\s+)?posts?|post\s+name|designation
 _VAC_RE = re.compile(r"\b(\d{1,5})\s+(?:posts|vacancies)\b", re.I)
 
 
+# 7th CPC pay matrix: entry basic pay (Rs/month) of the levels technical posts and officer entries use.
+PAY_LEVEL_BASIC = {6: 35400, 7: 44900, 8: 47600, 9: 53100, 10: 56100, 11: 67700, 12: 78800, 13: 123100}
+_LPA_RANGE = re.compile(r"(?:₹|rs\.?|inr)?\s*(\d{1,2}(?:\.\d{1,2})?)\s*(?:-|–|to)\s*(\d{1,2}(?:\.\d{1,2})?)\s*(?:lpa|lakhs?\b|l\.?p\.?a)", re.I)
+_LPA_ONE = re.compile(r"(up\s*to|upto|max(?:imum)?|min(?:imum)?|at\s*least)?\s*(?:₹|rs\.?|inr)?\s*(\d{1,2}(?:\.\d{1,2})?)\s*(?:\+\s*)?(?:lpa|lakhs?\s*(?:per\s*annum|p\.?\s*a\.?|/\s*annum)|l\.?p\.?a)", re.I)
+_PAY_LEVEL = re.compile(r"pay\s*(?:matrix\s*)?level[\s:.-]*(\d{1,2})\b", re.I)
+_MONTHLY = re.compile(r"(?:pay|salary|stipend|emoluments|basic)[^.\n]{0,40}?(?:₹|rs\.?|inr)\s*([\d,]{5,9})(?:\s*/-)?(?:\s*(?:-|–|to)\s*(?:₹|rs\.?|inr)?\s*([\d,]{5,9}))?", re.I)
+
+
+def inr(n: int) -> str:
+    """12,34,567 grouping (lakh/crore), as Indian notices print rupees."""
+    t = str(int(n))
+    if len(t) <= 3:
+        return t
+    head, tail = t[:-3], t[-3:]
+    return ",".join([head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1]) + "," + tail
+
+
+def extract_pay(text: str) -> dict | None:
+    """Pay stated in a job's own text, as {'lpa_min', 'lpa_max', 'label'} (lakhs per annum; None when unstated).
+    Monthly figures are basic pay x 12, labelled 'basic' (CTC/gross is higher). Returns None when nothing is stated."""
+    t = text or ""
+    if m := _LPA_RANGE.search(t):
+        lo, hi = sorted((float(m.group(1)), float(m.group(2))))
+        if 1 <= lo <= 99:
+            return {"lpa_min": lo, "lpa_max": hi, "basis": "ctc", "label": f"₹{lo:g}–{hi:g} LPA"}
+    if m := _LPA_ONE.search(t):
+        v, kind = float(m.group(2)), (m.group(1) or "").lower()
+        if 1 <= v <= 99:
+            if kind.startswith(("up", "max")):
+                return {"lpa_min": None, "lpa_max": v, "basis": "ctc", "label": f"up to ₹{v:g} LPA"}
+            return {"lpa_min": v, "lpa_max": None, "basis": "ctc", "label": f"₹{v:g} LPA"}
+    if m := _PAY_LEVEL.search(t):
+        basic = PAY_LEVEL_BASIC.get(int(m.group(1)))
+        if basic:
+            return {"lpa_min": round(basic * 12 / 1e5, 1), "lpa_max": None, "basis": "basic",
+                    "label": f"Pay Level {m.group(1)} (basic ₹{inr(basic)}/month)"}
+    if m := _MONTHLY.search(t):
+        lo = int(m.group(1).replace(",", ""))
+        hi = int(m.group(2).replace(",", "")) if m.group(2) else None
+        if 10000 <= lo <= 400000:
+            return {"lpa_min": round(lo * 12 / 1e5, 1), "lpa_max": round(hi * 12 / 1e5, 1) if hi and hi >= lo else None,
+                    "basis": "basic", "label": f"₹{inr(lo)}{f'–{inr(hi)}' if hi and hi >= lo else ''}/month basic"}
+    return None
+
+
 def parse_notice_details(text: str) -> dict:
     """Facts pulled from a notice/description. Regex-based: good for typical Indian notices, not perfect."""
     text = re.sub(r"(?<=[a-z,/])\n(?=[a-z0-9(])", " ", text)    # re-join lines wrapped by PDF extraction
@@ -1151,6 +1198,8 @@ def is_relevant(job: Job, text: str, url: str = "") -> bool:
 def apply_document(job: Job, text: str, via: str) -> None:
     details = parse_notice_details(text)
     details["via"] = via
+    if pay := extract_pay(text) or (job.details or {}).get("pay"):
+        details["pay"] = pay
     job.details = details
     job.jd = eligibility_window(text) if job.sector == "Govt" else text[:JD_MAX_CHARS]
     if not job.deadline and (dl := extract_deadline(text)):
@@ -1249,6 +1298,8 @@ def fetch_private_jds(jobs: list[Job], http: requests.Session, cfg: dict) -> Non
             else:
                 job.degree_info, notes = detect_degree(job.jd)
                 job.notes = "; ".join(dict.fromkeys(filter(None, [job.notes, *notes])))
+                if pay := extract_pay(f"{job.title} {job.jd}"):
+                    job.details = {**(job.details or {}), "pay": pay}
         time.sleep(REQUEST_DELAY_SEC)
 
 
@@ -1363,6 +1414,8 @@ def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) 
             j["category"] = job_category(j.get("sector", ""), j.get("title", ""), j.get("org", ""), j.get("summary", ""), cfg)
             if not j.get("snippet"):
                 j["snippet"] = make_snippet(j.get("title", ""), j.get("summary", ""))
+            if not (j.get("details") or {}).get("pay") and (pay := extract_pay(f"{j.get('title', '')} {j.get('summary', '')}")):
+                j["details"] = {**(j.get("details") or {}), "pay": pay}
             if not j.get("deadline") and (dl := extract_deadline(f"{j.get('title', '')} {j.get('summary', '')}")):
                 j["deadline"] = dl.isoformat()          # e.g. "Apply Online by December 11" in the headline
             keep.append(j)
