@@ -1,0 +1,104 @@
+name: JobRadar scraper
+
+on:
+  schedule:
+    - cron: "23 */3 * * *"        # every 3 hours (UTC). Off the hour: GitHub delays :00 jobs most.
+  workflow_dispatch:               # "Run workflow" button, and the app's "Run scraper now"
+    inputs:
+      seed:
+        description: "Seed only (fill feed, send no notifications)"
+        type: boolean
+        default: false
+  push:                            # app settings sync or code changes -> run + redeploy now
+    branches: [main]
+    paths:
+      - "config/**"
+      - "backend/**"
+      - "mobile_app/**"
+      - ".github/workflows/scraper.yml"
+
+permissions:
+  contents: write                  # push state to the 'data' branch
+  pages: write                     # deploy the PWA
+  id-token: write
+
+concurrency:
+  group: jobradar
+  cancel-in-progress: false
+
+jobs:
+  scrape-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      # Dedupe state + feed live on an orphan 'data' branch that is force-pushed with ONE commit,
+      # so main never gets bot commits (no merge races with the app) and history never grows.
+      - name: Restore state from 'data' branch
+        run: |
+          mkdir -p backend/state mobile_app/data
+          if git fetch --depth=1 origin data 2>/dev/null; then
+            git show FETCH_HEAD:seen.json > backend/state/seen.json || true
+            git show FETCH_HEAD:jobs.json > mobile_app/data/jobs.json || true
+            echo "State restored."
+          else
+            echo "No 'data' branch yet - first run will seed."
+          fi
+
+      - name: Scrape, filter, notify
+        env:
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          WEB_PUSH_SUBSCRIPTIONS: ${{ secrets.WEB_PUSH_SUBSCRIPTIONS }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          NOTIFY_MODE: ${{ vars.NOTIFY_MODE || 'auto' }}
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          ARGS=""
+          if [ "${{ inputs.seed }}" = "true" ]; then ARGS="--seed"; fi
+          python backend/job_agent.py $ARGS
+
+      - name: Save state to 'data' branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          [ -f backend/state/seen.json ] || { echo "No state to save"; exit 0; }
+          tmp=$(mktemp -d)
+          cp backend/state/seen.json "$tmp/"
+          [ -f mobile_app/data/jobs.json ] && cp mobile_app/data/jobs.json "$tmp/"
+          cd "$tmp"
+          git init -q -b data
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "state $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+
+      # Rebuild Tailwind from index.html so class edits just work. If npm is down,
+      # the committed app.css is used instead.
+      - name: Build Tailwind CSS
+        continue-on-error: true
+        run: npx --yes tailwindcss@3.4.17 --content ./mobile_app/index.html -o ./mobile_app/app.css --minify
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: mobile_app
+      - id: deploy
+        uses: actions/deploy-pages@v4
