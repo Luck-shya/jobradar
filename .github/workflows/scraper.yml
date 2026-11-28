@@ -6,11 +6,7 @@ on:
   workflow_dispatch:               # "Run workflow" button, and the app's "Run scraper now"
     inputs:
       seed:
-        description: "Seed only (fill feed, send no notifications)"
-        type: boolean
-        default: false
-      test_notify:
-        description: "Also send a test push/Telegram notification (use after adding WEB_PUSH_SUBSCRIPTIONS)"
+        description: "Seed only (store current listings as already seen)"
         type: boolean
         default: false
   push:                            # app settings sync or code changes -> run + redeploy now
@@ -63,32 +59,13 @@ jobs:
             echo "No 'data' branch yet - first run will seed."
           fi
 
-      - name: Scrape, filter, notify
+      - name: Scrape and filter
         env:
-          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
-          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
-          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
-          WEB_PUSH_SUBSCRIPTIONS: ${{ secrets.WEB_PUSH_SUBSCRIPTIONS }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}   # optional; empty = search fallback skipped
-          NOTIFY_MODE: ${{ vars.NOTIFY_MODE || 'auto' }}
-          APP_URL: ${{ vars.APP_URL }}
         run: |
           ARGS=""
           if [ "${{ inputs.seed }}" = "true" ]; then ARGS="--seed"; fi
           python backend/job_agent.py $ARGS
-
-      - name: Send test notification
-        if: ${{ inputs.test_notify }}
-        continue-on-error: true          # a failed test must not block the deploy
-        env:
-          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
-          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
-          WEB_PUSH_SUBSCRIPTIONS: ${{ secrets.WEB_PUSH_SUBSCRIPTIONS }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python backend/job_agent.py --test-notify
 
       - name: Save state to 'data' branch
         if: always()
