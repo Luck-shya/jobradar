@@ -27,9 +27,11 @@ import io
 import json
 import logging
 import os
+import random
 import re
 import sys
 import time
+from email.utils import parsedate_to_datetime
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
@@ -68,7 +70,10 @@ MAX_JD_FETCH_PER_RUN = 15         # LinkedIn description requests per run
 NEWS_DUP_DAYS = 21                # window for near-duplicate news headlines
 STALE_ROW_FACTOR = 3              # table rows with only an opening date older than max_post_age_days*3 are dropped
 HTTP_TIMEOUT = 25
-REQUEST_DELAY_SEC = 2.0
+REQUEST_DELAY_SEC = 2.0           # between requests inside one source (pages, descriptions)
+SOURCE_DELAY_RANGE = (3.0, 7.0)   # random pause between sources, so runners don't hit feeds in a burst
+MAX_429_RETRIES = 3               # exponential backoff on HTTP 429 before giving up on a request
+MAX_429_WAIT = 90
 MAX_ENRICH_PER_RUN = 12
 MAX_DOWNLOAD_BYTES = 6_000_000
 MAX_DEEP_FETCH_PER_RUN = 18       # detail pages / notices fetched per run (new matches first, then backfill)
@@ -99,7 +104,9 @@ def gnews(query: str) -> str:
 
 BUILTIN_SOURCES: list[dict] = [
     {"id": "isro", "name": "ISRO Current Opportunities", "type": "html_rows", "sector": "Govt",
-     "org": "ISRO", "url": "https://www.isro.gov.in/ViewAllOpportunities.html"},
+     "org": "ISRO", "url": "https://www.isro.gov.in/ViewAllOpportunities.html",
+     # the only direct (non-Google) source: if isro.gov.in rate-limits the runner, use Google News instead
+     "fallback_query": 'ISRO recruitment ("Scientist/Engineer" OR "Scientist Engineer SC") when:21d'},
     {"id": "news_drdo", "name": "News: DRDO/RAC Scientist B", "type": "rss", "sector": "Govt", "org": "DRDO",
      "url": gnews('(DRDO OR RAC) "Scientist B" recruitment when:14d')},
     {"id": "news_nic", "name": "News: NIC/NIELIT Scientist", "type": "rss", "sector": "Govt", "org": "NIC",
@@ -115,6 +122,19 @@ BUILTIN_SOURCES: list[dict] = [
     {"id": "news_defence", "name": "News: Defence tech jobs", "type": "rss", "sector": "Govt", "org": "Defence",
      "url": gnews('(DRDO OR HAL OR BEL OR BDL OR "Mazagon Dock" OR GRSE OR "Indian Navy" OR "Indian Army" OR "Indian Air Force" OR AFCAT) '
                   '("B.Tech" OR "Computer Science" OR engineer OR technical) recruitment when:14d')},
+    # --- B.Tech-eligible armed-forces / uniformed officer entries ---
+    {"id": "news_def_iaf", "name": "Defence: Air Force (AFCAT/NCC/GATE)", "type": "rss", "sector": "Govt", "org": "Indian Air Force",
+     "url": gnews('(AFCAT OR "AFCAT Technical" OR "NCC Special Entry" OR "IAF GATE entry" OR "Air Force Common Admission Test") '
+                  '(notification OR recruitment OR registration) when:21d')},
+    {"id": "news_def_army", "name": "Defence: Army (CDS/TGC/SSC Tech/TA)", "type": "rss", "sector": "Govt", "org": "Indian Army",
+     "url": gnews('("Combined Defence Services" OR "CDS 1" OR "CDS 2" OR "Technical Graduate Course" OR "Indian Army TGC" '
+                  'OR "SSC Tech" OR "Territorial Army officer") (notification OR recruitment) when:21d')},
+    {"id": "news_def_navy", "name": "Defence: Navy (INET/SSC/Naval Architect)", "type": "rss", "sector": "Govt", "org": "Indian Navy",
+     "url": gnews('("Indian Navy" OR INET) ("SSC Officer" OR "SSC Executive" OR "SSC Technical" OR INET OR "Naval Architect" '
+                  'OR "Executive Branch") (notification OR recruitment) when:21d')},
+    {"id": "news_def_cg_capf", "name": "Defence: Coast Guard & CAPF AC", "type": "rss", "sector": "Govt", "org": "Coast Guard",
+     "url": gnews('("Coast Guard Assistant Commandant" OR "Assistant Commandant General Duty" OR "Assistant Commandant Technical" '
+                  'OR "UPSC CAPF" OR "CAPF AC") (notification OR recruitment) when:21d')},
     {"id": "news_psu_get", "name": "News: PSU Engineer Trainee", "type": "rss", "sector": "Govt", "org": "PSU",
      "url": gnews('("Graduate Engineer Trainee" OR "Engineer Trainee") recruitment "Computer Science" when:14d')},
     # Public guest endpoint, no login. Against LinkedIn's User Agreement, and cloud (Azure) IPs are
@@ -131,14 +151,18 @@ HOST_ORGS = {"isro.gov.in": "ISRO", "drdo.gov.in": "DRDO", "rac.gov.in": "DRDO (
              "joinindianarmy.nic.in": "Indian Army", "afcat.cdac.in": "Indian Air Force", "careerindianairforce.cdac.in": "Indian Air Force",
              "upsc.gov.in": "UPSC", "ssc.gov.in": "SSC", "ibps.in": "IBPS", "powergrid.in": "POWERGRID", "nielit.gov.in": "NIELIT",
              "bel.co.in": "BEL", "beml.co.in": "BEML", "midhani-india.in": "MIDHANI", "brahmos.com": "BrahMos"}
-ORG_HINTS = ["ISRO", "DRDO", "RAC", "HAL", "BDL", "BEML", "MIDHANI", "GRSE", "Mazagon Dock", "Goa Shipyard",
-             "Cochin Shipyard", "Indian Navy", "Indian Army", "Indian Air Force", "AFCAT", "Coast Guard", "BrahMos",
+ORG_HINTS = ["ISRO", "DRDO", "RAC", "ADA", "DGQA", "HAL", "BDL", "BEML", "MIDHANI", "GRSE", "Mazagon Dock", "Goa Shipyard",
+             "Cochin Shipyard", "Indian Navy", "Indian Army", "Territorial Army", "Indian Air Force", "Coast Guard",
+             "CAPF", "AFCAT", "IAF", "INET", "TGC", "CDS", "Military Engineer Services", "MES", "BrahMos",
              "NIC", "NIELIT", "UPSC", "SSC", "IBPS", "SBI", "RBI", "NABARD", "SIDBI",
              "BEL", "BHEL", "ONGC", "NTPC", "IOCL", "GAIL", "HAL", "BARC", "CDAC", "C-DAC", "ECIL", "NPCIL",
              "AAI", "SAIL", "PGCIL", "POWERGRID", "Power Grid", "NHPC", "SJVN", "Coal India", "RITES", "IRCTC",
              "DMRC", "BSNL", "CSIR", "HPSC", "UPPSC", "MPSC", "MPPSC", "TNPSC", "KPSC", "RPSC", "BPSC", "WBPSC",
              "OPSC", "APPSC", "TSPSC", "GPSC", "PPSC", "JKPSC", "Kerala PSC", "Bank of Baroda", "Canara Bank",
              "Punjab National Bank", "Union Bank", "Indian Bank"]
+# Exam/entry acronyms in headlines -> the organisation shown on the card.
+ORG_CANON = {"AFCAT": "Indian Air Force", "IAF": "Indian Air Force", "INET": "Indian Navy", "TGC": "Indian Army",
+             "CDS": "UPSC (CDS)", "CAPF": "UPSC (CAPF)", "MES": "Military Engineer Services"}
 
 
 # --------------------------------------------------------------------------- text utilities
@@ -357,7 +381,7 @@ class Job:
 # --------------------------------------------------------------------------- config
 LIST_KEYS = {"role_keywords", "tech_keywords", "my_branch_aliases", "other_disciplines",
              "exclude_title_keywords", "non_target_post_keywords", "linkedin_keywords", "custom_rss",
-             "private_role_keywords", "priority_keywords"}
+             "private_role_keywords", "priority_keywords", "officer_entry_keywords"}
 INT_KEYS = {"max_experience_years": (0, 30), "max_post_age_days": (1, 120), "min_score": (0, 20)}
 BOOL_MAP_KEYS = {"sources_enabled", "sectors_enabled"}
 BOOL_KEYS: set[str] = set()
@@ -452,10 +476,43 @@ def make_session() -> requests.Session:
     return s
 
 
+def retry_after_seconds(resp) -> float | None:
+    """Seconds requested by a Retry-After header (delta-seconds or HTTP-date), capped."""
+    value = (getattr(resp, "headers", None) or {}).get("Retry-After", "")
+    if not value:
+        return None
+    try:
+        return min(MAX_429_WAIT, max(1.0, float(value)))
+    except ValueError:
+        try:
+            delta = (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+            return min(MAX_429_WAIT, max(1.0, delta))
+        except (TypeError, ValueError):
+            return None
+
+
+def backoff_wait(resp, attempt: int) -> float:
+    """Retry-After if the server sent one, else 5s, 10s, 20s... plus jitter."""
+    return retry_after_seconds(resp) or min(MAX_429_WAIT, 5 * 2 ** attempt) + random.uniform(0, 3)
+
+
 def http_get(http: requests.Session, url: str, **kw) -> requests.Response:
-    resp = http.get(url, timeout=HTTP_TIMEOUT, **kw)
-    resp.raise_for_status()
-    return resp
+    """GET with exponential backoff on HTTP 429 (Too Many Requests); other errors raise immediately."""
+    for attempt in range(MAX_429_RETRIES + 1):
+        resp = http.get(url, timeout=HTTP_TIMEOUT, **kw)
+        if resp.status_code != 429 or attempt == MAX_429_RETRIES:
+            resp.raise_for_status()
+            return resp
+        wait = backoff_wait(resp, attempt)
+        log.warning("HTTP 429 from %s - backing off %.0fs (retry %d/%d)",
+                    urlsplit(url).netloc, wait, attempt + 1, MAX_429_RETRIES)
+        time.sleep(wait)
+    raise RuntimeError("unreachable")
+
+
+def is_rate_limited(exc: Exception) -> bool:
+    code = exc.response.status_code if isinstance(exc, requests.HTTPError) and exc.response is not None else None
+    return code in (403, 429, 503) or "HTTP 429" in str(exc)
 
 
 # --------------------------------------------------------------------------- fetchers
@@ -465,7 +522,7 @@ def detect_org(title: str, fallback: str, extra: str = "") -> str:
     for text in (title, extra):
         for hint in ORG_HINTS:
             if text and re.search(r"(?<![A-Za-z])" + re.escape(hint) + r"(?![A-Za-z])", text):
-                return hint
+                return ORG_CANON.get(hint, hint)
     tokens = re.findall(r"[A-Z]{3,}", fallback or "")
     if tokens and any(re.search(r"\b" + t + r"\b", f"{title} {extra}") for t in tokens):
         return fallback
@@ -592,6 +649,11 @@ def fetch_linkedin(src: dict, http: requests.Session, cfg: dict) -> list[Job]:
         params = {"keywords": kw, "location": src.get("location", "India"), "f_TPR": "r86400",
                   "f_E": src.get("experience_filter", "2"), "start": 0}
         resp = http.get(LINKEDIN_URL, params=params, timeout=HTTP_TIMEOUT)
+        if resp.status_code == 429 and i == 0:     # one patient retry before declaring the runner blocked
+            wait = max(20.0, backoff_wait(resp, 2))
+            log.warning("LinkedIn HTTP 429 - waiting %.0fs and retrying once", wait)
+            time.sleep(wait)
+            resp = http.get(LINKEDIN_URL, params=params, timeout=HTTP_TIMEOUT)
         if resp.status_code in (429, 999, 401, 403):
             msg = f"LinkedIn blocked this runner (HTTP {resp.status_code}); common on cloud IPs"
             if i == 0:
@@ -611,7 +673,7 @@ def fetch_linkedin(src: dict, http: requests.Session, cfg: dict) -> list[Job]:
                                 sector="Private", source=f"LinkedIn: {kw}",
                                 location=clean_text(loc.get_text(" ")) if loc else "",
                                 posted=tm.get("datetime", "") if tm else ""))
-        time.sleep(REQUEST_DELAY_SEC + 1.5)
+        time.sleep(random.uniform(*SOURCE_DELAY_RANGE))
     return jobs
 
 
@@ -657,8 +719,12 @@ def title_rules(title: str, sector: str, summary: str, cfg: dict) -> tuple[str |
     title = clean_text(title)
     if hit := first_kw(title, cfg.get("exclude_title_keywords", [])):
         return f"excluded keyword: {hit}", None
-    # private jobs: SDE-type roles only (QA/support/analyst no longer match)
-    roles = cfg.get("private_role_keywords") or cfg.get("role_keywords", []) if sector == "Private" else cfg.get("role_keywords", [])
+    # private jobs: SDE-type roles only (QA/support/analyst no longer match);
+    # govt jobs: tech roles plus armed-forces officer entries (AFCAT, CDS, TGC, INET, CAPF AC…)
+    if sector == "Private":
+        roles = cfg.get("private_role_keywords") or cfg.get("role_keywords", [])
+    else:
+        roles = cfg.get("role_keywords", []) + cfg.get("officer_entry_keywords", [])
     role = first_kw(title, roles)
     if (noise := first_kw(title, cfg.get("non_target_post_keywords", []))) and not role:
         return f"non-target post: {noise}", None
@@ -666,15 +732,29 @@ def title_rules(title: str, sector: str, summary: str, cfg: dict) -> tuple[str |
         role = first_kw(clean_text(f"{title} {summary}"), roles)
     if not role:
         return "no target role", None
+    officer_entry = sector == "Govt" and first_kw(title, cfg.get("officer_entry_keywords", []))
     others = all_kws(title, cfg.get("other_disciplines", []))
-    if others and not first_kw(title, cfg.get("my_branch_aliases", [])):
+    # officer entries list many branches ("SSC Tech: Civil, Mechanical, CSE…"); branch eligibility is checked
+    # in the tailoring screen instead of dropping the whole entry here
+    if others and not officer_entry and not first_kw(title, cfg.get("my_branch_aliases", [])):
         return f"other discipline only: {', '.join(others[:3])}", None
     return None, role
 
 
-def job_priority(sector: str, title: str, org: str, summary: str, cfg: dict) -> str:
-    """'high' = what you asked to see first: SDE roles (all private matches) and defence govt jobs."""
+def job_category(sector: str, title: str, org: str, summary: str, cfg: dict) -> str:
+    """Feed category for the app's filter chips: private_sde | defence_officer | govt_tech."""
     if sector == "Private":
+        return "private_sde"
+    if first_kw(clean_text(f"{title} {org}"), cfg.get("officer_entry_keywords", [])):
+        return "defence_officer"
+    return "govt_tech"
+
+
+def job_priority(sector: str, title: str, org: str, summary: str, cfg: dict) -> str:
+    """'high' = what you asked to see first: SDE roles, armed-forces officer entries, defence R&D/PSU jobs."""
+    if sector == "Private":
+        return "high"
+    if job_category(sector, title, org, summary, cfg) == "defence_officer":
         return "high"
     text = clean_text(f"{title} {org} {summary}")
     return "high" if first_kw(text, cfg.get("priority_keywords", [])) else "low"
@@ -1131,6 +1211,7 @@ def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) 
             if j.get("is_news") and j.get("sector") == "Govt":
                 j["org"] = relabel_org(j)
             j["priority"] = job_priority(j.get("sector", ""), j.get("title", ""), j.get("org", ""), j.get("summary", ""), cfg)
+            j["category"] = job_category(j.get("sector", ""), j.get("title", ""), j.get("org", ""), j.get("summary", ""), cfg)
             if not j.get("snippet"):
                 j["snippet"] = make_snippet(j.get("title", ""), j.get("summary", ""))
             keep.append(j)
@@ -1211,9 +1292,20 @@ def run(args: argparse.Namespace) -> int:
         try:
             jobs = FETCHERS[src["type"]](src, http, cfg)
         except Exception as exc:
-            entry.update(ok=False, error=short_err(exc))
-            log.error("%-30s FAILED %s", src["name"], entry["error"])
-            continue
+            # direct (non-Google) sources fall back to a Google News search when the runner is rate-limited/blocked
+            if src.get("fallback_query") and is_rate_limited(exc):
+                log.warning("%-30s %s - trying Google News fallback", src["name"], short_err(exc))
+                try:
+                    jobs = fetch_rss({**src, "type": "rss", "url": gnews(src["fallback_query"])}, http, cfg)
+                    entry["error"] = f"direct {short_err(exc)}; used Google News fallback"
+                except Exception as exc2:
+                    entry.update(ok=False, error=f"{short_err(exc)}; fallback {short_err(exc2)}")
+                    log.error("%-30s FAILED %s", src["name"], entry["error"])
+                    continue
+            else:
+                entry.update(ok=False, error=short_err(exc))
+                log.error("%-30s FAILED %s", src["name"], entry["error"])
+                continue
         entry.update(ok=True, items=len(jobs))
         for job in jobs:
             job.source_id = src["id"]
@@ -1236,7 +1328,7 @@ def run(args: argparse.Namespace) -> int:
             except Exception as exc:
                 log.warning("Skipped one item from %s: %s", src["name"], short_err(exc))
         log.info("%-30s %3d items %3d new %3d matched", src["name"], entry["items"], entry["new"], entry["matched"])
-        time.sleep(REQUEST_DELAY_SEC)
+        time.sleep(random.uniform(*SOURCE_DELAY_RANGE))      # polite 3-7 s gap between feeds
 
     searcher = Searcher(http)
     deep = deep_fetch_jobs(new_matches, http, searcher, MAX_DEEP_FETCH_PER_RUN)

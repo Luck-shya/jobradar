@@ -6,9 +6,17 @@
   "sectors_enabled": { "Govt": true, "Private": true },
   "sources_enabled": {
     "isro": true, "news_drdo": true, "news_nic": true, "news_upsc": true, "news_ssc": true,
-    "news_bank_it": true, "news_state_psc": true, "news_psu_get": true, "news_defence": true, "linkedin": true
+    "news_bank_it": true, "news_state_psc": true, "news_psu_get": true, "news_defence": true,
+    "news_def_iaf": true, "news_def_army": true, "news_def_navy": true, "news_def_cg_capf": true, "linkedin": true
   },
-  "_priority": "Private: SDE roles only. Govt: defence organisations are high priority; other govt jobs are listed as low priority.",
+  "_priority": "Private: SDE roles only. Govt: armed-forces officer entries and defence R&D/PSU jobs are high priority; other govt jobs are listed as low priority.",
+  "officer_entry_keywords": [
+    "afcat", "air force common admission test", "ncc special entry", "ncc entry", "gate entry", "flying branch",
+    "ground duty", "cds", "combined defence services", "tgc", "technical graduate course", "ssc tech",
+    "ssc technical", "ssc (tech)", "short service commission", "territorial army", "inet", "indian navy entrance test",
+    "ssc executive", "ssc officer", "ssc it", "executive branch", "naval architect", "assistant commandant",
+    "capf", "capf ac", "central armed police forces"
+  ],
   "linkedin_keywords": [
     "SDE 1", "Software Engineer fresher", "Junior Software Engineer",
     "Associate Software Engineer", "Software Development Engineer", "Backend Developer fresher"
@@ -26,7 +34,9 @@
     "goa shipyard", "hindustan shipyard", "cochin shipyard", "ordnance", "munitions india", "avnl", "aweil",
     "yantra india", "indian army", "indian navy", "indian air force", "afcat", "tgc", "technical graduate course",
     "ssc tech", "short service commission", "coast guard", "dgqa", "dgaqa", "cme", "military engineer services",
-    "border roads", "ntro", "brahmos", "dpsu", "cair", "lrde", "dlrl"
+    "border roads", "ntro", "brahmos", "dpsu", "cair", "lrde", "dlrl",
+    "cds", "combined defence services", "inet", "territorial army", "assistant commandant", "capf",
+    "ncc special entry", "naval architect", "mes"
   ],
   "custom_rss": [],
   "role_keywords": [
@@ -61,8 +71,12 @@
     "gynaecology", "paediatrics", "orthopaedics"
   ],
   "exclude_title_keywords": [
-    "senior", "sr", "sr.", "lead", "principal", "staff engineer", "manager", "architect", "director",
+    "senior", "sr", "sr.", "lead", "principal", "staff engineer", "manager", "director",
+    "solution architect", "solutions architect", "software architect", "enterprise architect", "cloud architect",
+    "technical architect", "data architect",
     "head", "vp", "intern", "internship",
+    "agniveer", "agnipath", "navik", "yantrik", "airmen", "group x", "group y", "constable", "soldier", "sailor",
+    "10+2", "nda", "national defence academy", "tradesman",
     "iii", "l3", "l-3", "level 3", "level-3", "level iii", "iv", "l4", "level 4", "tier 3",
     "answer key", "admit card", "hall ticket", "result", "results", "response sheet", "selection panel",
     "shortlisted", "short-listed", "shortlist", "short list", "screened", "schedule of interview",
