@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import quote_plus, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlsplit, urlunsplit
 
 try:
     import feedparser
@@ -55,6 +55,11 @@ try:
     from pypdf import PdfReader
 except ImportError:  # pragma: no cover
     PdfReader = None
+
+try:  # main-text extraction for news/article pages
+    import trafilatura
+except ImportError:  # pragma: no cover
+    trafilatura = None
 
 # --------------------------------------------------------------------------- paths & limits
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,6 +77,18 @@ HTTP_TIMEOUT = 25
 REQUEST_DELAY_SEC = 2.0
 MAX_ENRICH_PER_RUN = 12
 MAX_DOWNLOAD_BYTES = 6_000_000
+MAX_DEEP_FETCH_PER_RUN = 18       # detail pages / notices fetched per run (new matches first, then backfill)
+MAX_SEARCH_PER_RUN = 6            # search lookups per run (blocked links, news items, ISRO rows)
+DEEP_TIMEOUT = 15
+MAX_PDF_PAGES = 8
+OFFICIAL_HOST_RE = re.compile(
+    r"(\.gov\.in|\.nic\.in|\.gov|isro\.gov\.in|rac\.gov\.in|ibps\.in|powergrid\.in|bel-india\.in|bhel\.com|"
+    r"ongcindia\.com|ntpc\.co\.in|iocl\.com|gailonline\.com|hal-india\.co\.in|cdac\.in|sbi\.co\.in|rbi\.org\.in|"
+    r"nabard\.org|coalindia\.in|nhpcindia\.com|sjvn\.nic\.in|ecil\.co\.in|npcil\.nic\.in)$", re.I)
+AGGREGATOR_RE = re.compile(r"sarkari|freejobalert|jagranjosh|testbook|adda247|careerpower|indgovtjobs|govtjobguru|"
+                           r"jobriya|recruitmentresult|freshersworld|shiksha|collegedunia|examstocks", re.I)
+SKIP_HOST_RE = re.compile(r"google\.|youtube\.|facebook\.|twitter\.|x\.com|instagram\.|linkedin\.|telegram\.|"
+                          r"whatsapp\.|wikipedia\.", re.I)
 MAX_TELEGRAM_PER_RUN = 8
 SEEN_RETENTION_DAYS = 45          # news/LinkedIn items never resurface after this
 FEED_MAX_JOBS = 300
@@ -103,17 +120,28 @@ BUILTIN_SOURCES: list[dict] = [
      "url": gnews('("IT Officer" OR "Specialist Officer IT") recruitment notification when:14d')},
     {"id": "news_state_psc", "name": "News: State PSC programmer/IT", "type": "rss", "sector": "Govt", "org": "State PSC",
      "url": gnews('PSC recruitment ("Assistant Programmer" OR "Programmer" OR "System Analyst" OR "IT Officer") when:14d')},
+    {"id": "news_defence", "name": "News: Defence tech jobs", "type": "rss", "sector": "Govt", "org": "Defence",
+     "url": gnews('(DRDO OR HAL OR BEL OR BDL OR "Mazagon Dock" OR GRSE OR "Indian Navy" OR "Indian Army" OR "Indian Air Force" OR AFCAT) '
+                  '("B.Tech" OR "Computer Science" OR engineer OR technical) recruitment when:14d')},
     {"id": "news_psu_get", "name": "News: PSU Engineer Trainee", "type": "rss", "sector": "Govt", "org": "PSU",
      "url": gnews('("Graduate Engineer Trainee" OR "Engineer Trainee") recruitment "Computer Science" when:14d')},
     # Public guest endpoint, no login. Against LinkedIn's User Agreement, and cloud (Azure) IPs are
     # blocked far more often than home IPs - expect this source to fail on some runs.
     {"id": "linkedin", "name": "LinkedIn (guest search)", "type": "linkedin", "sector": "Private", "org": "",
      "location": "India", "experience_filter": "1,2",
-     "keywords": ["Software Engineer fresher", "SDE 1", "Junior Software Engineer",
-                  "QA Engineer", "Technical Support Engineer", "Systems Analyst"]},
+     "keywords": ["SDE 1", "Software Engineer fresher", "Junior Software Engineer",
+                  "Associate Software Engineer", "Software Development Engineer", "Backend Developer fresher"]},
 ]
 
-ORG_HINTS = ["ISRO", "DRDO", "RAC", "NIC", "NIELIT", "UPSC", "SSC", "IBPS", "SBI", "RBI", "NABARD", "SIDBI",
+HOST_ORGS = {"isro.gov.in": "ISRO", "drdo.gov.in": "DRDO", "rac.gov.in": "DRDO (RAC)", "bel-india.in": "BEL",
+             "hal-india.co.in": "HAL", "bdl-india.in": "BDL", "mazagondock.in": "Mazagon Dock", "grse.in": "GRSE",
+             "goashipyard.in": "Goa Shipyard", "cochinshipyard.in": "Cochin Shipyard", "joinindiannavy.gov.in": "Indian Navy",
+             "joinindianarmy.nic.in": "Indian Army", "afcat.cdac.in": "Indian Air Force", "careerindianairforce.cdac.in": "Indian Air Force",
+             "upsc.gov.in": "UPSC", "ssc.gov.in": "SSC", "ibps.in": "IBPS", "powergrid.in": "POWERGRID", "nielit.gov.in": "NIELIT",
+             "bel.co.in": "BEL", "beml.co.in": "BEML", "midhani-india.in": "MIDHANI", "brahmos.com": "BrahMos"}
+ORG_HINTS = ["ISRO", "DRDO", "RAC", "HAL", "BDL", "BEML", "MIDHANI", "GRSE", "Mazagon Dock", "Goa Shipyard",
+             "Cochin Shipyard", "Indian Navy", "Indian Army", "Indian Air Force", "AFCAT", "Coast Guard", "BrahMos",
+             "NIC", "NIELIT", "UPSC", "SSC", "IBPS", "SBI", "RBI", "NABARD", "SIDBI",
              "BEL", "BHEL", "ONGC", "NTPC", "IOCL", "GAIL", "HAL", "BARC", "CDAC", "C-DAC", "ECIL", "NPCIL",
              "AAI", "SAIL", "PGCIL", "POWERGRID", "Power Grid", "NHPC", "SJVN", "Coal India", "RITES", "IRCTC",
              "DMRC", "BSNL", "CSIR", "HPSC", "UPPSC", "MPSC", "MPPSC", "TNPSC", "KPSC", "RPSC", "BPSC", "WBPSC",
@@ -261,6 +289,27 @@ def min_years_required(text: str) -> int | None:
     return min(years) if years else None
 
 
+def make_snippet(title: str, text: str, limit: int = 280) -> str:
+    """First real sentences of the description for the job card (skips lines that just repeat the title)."""
+    tnorm = norm_key(title)
+    keep = []
+    for line in (text or "").split("\n"):
+        line = clean_text(line).lstrip("-• ")
+        nl = norm_key(line)
+        if len(line) < 20 or nl in tnorm or (tnorm in nl and len(nl) <= len(tnorm) + 12):
+            continue
+        keep.append(line)
+        if sum(len(k) for k in keep) >= limit:
+            break
+    out = " ".join(keep)
+    return (out[:limit].rsplit(" ", 1)[0] + "…") if len(out) > limit else out
+
+
+def org_from_host(url: str) -> str:
+    host = urlsplit(url or "").netloc.lower().removeprefix("www.")
+    return next((v for k, v in HOST_ORGS.items() if host == k or host.endswith("." + k)), "")
+
+
 # --------------------------------------------------------------------------- model
 @dataclass
 class Job:
@@ -282,6 +331,8 @@ class Job:
     row_mode: bool = False
     has_detail: bool = True      # False when the only link is the listing page itself
     jd: str = ""                 # full description / eligibility text for tailoring
+    official_url: str = ""       # official notice/PDF found by deep fetch (may differ from url)
+    details: dict | None = None  # parsed notice facts: age_limit, qualification, posts, vacancies, via
 
     @property
     def uid(self) -> str:
@@ -298,14 +349,26 @@ class Job:
                 "location": self.location, "posted": self.posted[:10], "deadline": self.deadline,
                 "degree": self.degree_info, "notes": self.notes, "score": self.score,
                 "is_news": "news.google.com" in self.url, "summary": self.description[:280],
-                "has_jd": bool(self.jd), "first_seen": first_seen}
+                "has_jd": bool(self.jd), "official_url": self.official_url, "details": self.details or {},
+                "snippet": make_snippet(self.title, self.jd or self.description), "first_seen": first_seen}
+
+    @classmethod
+    def from_feed(cls, d: dict) -> "Job":
+        """Rebuild a Job from a feed entry (used to backfill details for jobs already in the feed)."""
+        return cls(title=d.get("title", ""), url=d.get("url", ""), org=d.get("org", ""), sector=d.get("sector", ""),
+                   source=d.get("source", ""), source_id=d.get("source_id", ""), location=d.get("location", ""),
+                   posted=d.get("posted", ""), deadline=d.get("deadline", ""), description=d.get("summary", ""),
+                   degree_info=d.get("degree", ""), notes=d.get("notes", ""), score=d.get("score", 0), matched=True,
+                   official_url=d.get("official_url", ""), details=d.get("details") or None)
 
 
 # --------------------------------------------------------------------------- config
 LIST_KEYS = {"role_keywords", "tech_keywords", "my_branch_aliases", "other_disciplines",
-             "exclude_title_keywords", "non_target_post_keywords", "linkedin_keywords", "custom_rss"}
+             "exclude_title_keywords", "non_target_post_keywords", "linkedin_keywords", "custom_rss",
+             "private_role_keywords", "priority_keywords"}
 INT_KEYS = {"max_experience_years": (0, 30), "max_post_age_days": (1, 120), "min_score": (0, 20)}
 BOOL_MAP_KEYS = {"sources_enabled", "sectors_enabled"}
+BOOL_KEYS = {"notify_low_priority"}
 
 
 def load_config() -> dict:
@@ -331,6 +394,8 @@ def load_config() -> dict:
             cfg[key] = max(lo, min(hi, int(val)))
         elif key in BOOL_MAP_KEYS and isinstance(val, dict):
             cfg[key] = {str(k): bool(v) for k, v in val.items()}
+        elif key in BOOL_KEYS and isinstance(val, bool):
+            cfg[key] = val
         elif not key.startswith("_"):
             log.warning("settings.json: ignored key '%s' (unknown or wrong type)", key)
             continue
@@ -600,7 +665,8 @@ def title_rules(title: str, sector: str, summary: str, cfg: dict) -> tuple[str |
     title = clean_text(title)
     if hit := first_kw(title, cfg.get("exclude_title_keywords", [])):
         return f"excluded keyword: {hit}", None
-    roles = cfg.get("role_keywords", [])
+    # private jobs: SDE-type roles only (QA/support/analyst no longer match)
+    roles = cfg.get("private_role_keywords") or cfg.get("role_keywords", []) if sector == "Private" else cfg.get("role_keywords", [])
     role = first_kw(title, roles)
     if (noise := first_kw(title, cfg.get("non_target_post_keywords", []))) and not role:
         return f"non-target post: {noise}", None
@@ -612,6 +678,14 @@ def title_rules(title: str, sector: str, summary: str, cfg: dict) -> tuple[str |
     if others and not first_kw(title, cfg.get("my_branch_aliases", [])):
         return f"other discipline only: {', '.join(others[:3])}", None
     return None, role
+
+
+def job_priority(sector: str, title: str, org: str, summary: str, cfg: dict) -> str:
+    """'high' = what you asked to see first: SDE roles (all private matches) and defence govt jobs."""
+    if sector == "Private":
+        return "high"
+    text = clean_text(f"{title} {org} {summary}")
+    return "high" if first_kw(text, cfg.get("priority_keywords", [])) else "low"
 
 
 def evaluate(job: Job, cfg: dict, today: date | None = None) -> Job:
@@ -640,6 +714,8 @@ def evaluate(job: Job, cfg: dict, today: date | None = None) -> Job:
     score = 5 + min(3, len(all_kws(blob, cfg.get("tech_keywords", []))))
     score += 2 if ("B.Tech" in job.degree_info or "Any graduate" in job.degree_info) else 0
     score -= 2 if ("Diploma" in job.degree_info or "PG degree" in job.degree_info) else 0
+    if job_priority(job.sector, job.title, job.org, job.description, cfg) == "high":
+        score += 5
     job.score = score
     job.matched = score >= int(cfg.get("min_score", 5))
     job.reason = f"role: {role}" if job.matched else f"score {score} below min"
@@ -686,30 +762,247 @@ def eligibility_window(text: str) -> str:
     return text[start:start + JD_MAX_CHARS]
 
 
-def enrich(jobs: list[Job], http: requests.Session) -> None:
-    # has_detail=False means the only URL is the listing page itself; reading it would mix
-    # every other post's eligibility into this one (the old "Diploma/ITI + GATE" mislabels).
-    targets = [j for j in jobs if j.matched and j.sector == "Govt" and j.has_detail
-               and "news.google.com" not in j.url]
-    for job in targets[:MAX_ENRICH_PER_RUN]:
+# --------------------------------------------------------------------------- deep fetch
+def decode_gnews_url(url: str) -> str:
+    """Older Google News article IDs are base64 protobufs that contain the publisher URL.
+    Newer IDs need a call to Google's internal API, which we do not make; those go to search."""
+    m = re.search(r"/articles/([A-Za-z0-9_\-]+)", url)
+    if not m:
+        return ""
+    token = m.group(1) + "=" * (-len(m.group(1)) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(token)
+    except Exception:
+        return ""
+    found = re.search(rb"https?://[\x21-\x7e]+", raw)
+    if not found:
+        return ""
+    cand = re.split(r"[\"'<>\\\x00-\x1f]", found.group(0).decode("ascii", "ignore"))[0]
+    return "" if "google.com" in cand else cand
+
+
+class Searcher:
+    """Lightweight web search for blocked/opaque links. Brave Search API if BRAVE_API_KEY is set,
+    otherwise DuckDuckGo's HTML endpoint (no key; may refuse cloud IPs, so it is best-effort)."""
+
+    def __init__(self, http: requests.Session):
+        self.http, self.used, self.failed = http, 0, 0
+
+    def search(self, query: str) -> list[str]:
+        if self.used >= MAX_SEARCH_PER_RUN:
+            return []
+        self.used += 1
+        key = os.environ.get("BRAVE_API_KEY", "").strip()
         try:
-            text = fetch_text(http, job.url)
+            if key:
+                r = self.http.get("https://api.search.brave.com/res/v1/web/search", timeout=DEEP_TIMEOUT,
+                                  params={"q": query, "count": 8, "country": "IN"},
+                                  headers={"X-Subscription-Token": key, "Accept": "application/json"})
+                r.raise_for_status()
+                return [x.get("url", "") for x in r.json().get("web", {}).get("results", [])]
+            r = self.http.post("https://html.duckduckgo.com/html/", data={"q": query, "kl": "in-en"}, timeout=DEEP_TIMEOUT)
+            if r.status_code != 200:
+                raise RuntimeError(f"HTTP {r.status_code}")
+            urls = []
+            for a in BeautifulSoup(r.text, "html.parser").select("a.result__a"):
+                href = a.get("href", "")
+                if "uddg=" in href:
+                    href = unquote(parse_qs(urlsplit(href).query).get("uddg", [""])[0])
+                if href.startswith("http"):
+                    urls.append(href)
+            return urls
         except Exception as exc:
-            log.debug("enrich failed %s: %s", job.url, short_err(exc))
-            continue
-        if not text:
-            continue
-        job.jd = eligibility_window(text)
-        if not job.deadline and (dl := extract_deadline(text)):
-            job.deadline = dl.isoformat()
-        if job.degree_info.startswith("Not stated"):
-            job.degree_info, notes = detect_degree(text)
-            job.notes = "; ".join(dict.fromkeys(filter(None, [job.notes, *notes])))
-        elif _GATE_RE.search(text) and "GATE" not in job.notes:
-            job.notes = "; ".join(filter(None, [job.notes, "GATE score mentioned"]))
-        if job.deadline and date.fromisoformat(job.deadline) < date.today():
-            job.matched, job.reason = False, "deadline passed (from notice)"
+            self.failed += 1
+            log.warning("Search lookup failed (%s): %s", query[:60], short_err(exc))
+            return []
+
+
+def rank_urls(urls: list[str], sector: str) -> list[str]:
+    """Official sites first, then ordinary articles; aggregator sites last; social/search hosts dropped."""
+    def rank(u: str) -> int:
+        host = urlsplit(u).netloc.lower()
+        if SKIP_HOST_RE.search(host):
+            return 9
+        if OFFICIAL_HOST_RE.search(host):
+            return 0
+        if AGGREGATOR_RE.search(host):
+            return 5
+        return 2 if sector == "Govt" else 1
+    return [u for u in sorted(dict.fromkeys(urls), key=rank) if rank(u) < 9][:4]
+
+
+def pdf_to_text(data: bytes) -> str:
+    if PdfReader is None:
+        return ""
+    reader = PdfReader(io.BytesIO(data))
+    return clean_multiline("\n".join((p.extract_text() or "") for p in reader.pages[:MAX_PDF_PAGES]))
+
+
+def fetch_document(http: requests.Session, url: str, depth: int = 0) -> dict:
+    """GET a page or PDF and return {'status', 'url', 'text', 'kind', 'pdfs'}; text is the main content."""
+    resp = http.get(url, timeout=DEEP_TIMEOUT, stream=True, allow_redirects=True)
+    out = {"status": resp.status_code, "url": resp.url, "text": "", "kind": "", "pdfs": []}
+    if resp.status_code >= 400:
+        return out
+    buf = io.BytesIO()
+    for chunk in resp.iter_content(64 * 1024):
+        buf.write(chunk)
+        if buf.tell() > MAX_DOWNLOAD_BYTES:
+            break
+    data = buf.getvalue()
+    if "pdf" in resp.headers.get("content-type", "").lower() or resp.url.lower().split("?")[0].endswith(".pdf") \
+            or data[:5] == b"%PDF-":
+        out.update(kind="pdf", text=pdf_to_text(data))
+        return out
+    html_text = data.decode(resp.encoding or "utf-8", "replace")
+    text = ""
+    if trafilatura is not None:
+        text = trafilatura.extract(html_text, include_tables=True, include_comments=False, favor_recall=True) or ""
+    soup = BeautifulSoup(html_text, "html.parser")
+    if len(text) < 300:
+        for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form"]):
+            tag.decompose()
+        text = soup.get_text("\n")
+    out.update(kind="html", text=clean_multiline(text)[:60000])
+    if depth == 0:   # the official notification PDF linked from the page is the authoritative source
+        for a in soup.find_all("a", href=True):
+            label = f"{a.get_text(' ')} {a['href']}".lower()
+            if ".pdf" in a["href"].lower() and re.search(r"advt|advertisement|notification|notice|detailed|recruitment", label):
+                out["pdfs"].append(urljoin(resp.url, a["href"]))
+    return out
+
+
+_AGE_RE = re.compile(r"\bage\b[^\n]{0,160}?\b\d{2}\s*(?:years|yrs)|\b\d{2}\s*(?:years|yrs)\s+(?:of\s+)?age\b", re.I)
+
+
+def sentence_around(text: str, start: int, end: int, limit: int = 220) -> str:
+    """Whole sentence/line around a match; '.' inside dates like 16.12.2026 does not end a sentence."""
+    left = max(text.rfind("\n", 0, start), max((m.end() for m in re.finditer(r"[.;]\s", text[:start])), default=0) - 1)
+    stops = [i for i in (text.find("\n", end), *(m.start() + end for m in [re.search(r"[.;]\s", text[end:])] if m)) if i >= 0]
+    return clean_text(text[left + 1: min(stops) if stops else len(text)])[:limit]
+_QUAL_RE = re.compile(r"\bB\.?\s?E\b|\bB\.?\s?Tech\b|Bachelor|\bdegree\b|essential qualification|educational qualification", re.I)
+_POST_RE = re.compile(r"(?:name\s+of\s+(?:the\s+)?posts?|post\s+name|designation)\s*[:\-–]\s*([A-Z][^\n;|]{3,90})", re.I)
+_VAC_RE = re.compile(r"\b(\d{1,5})\s+(?:posts|vacancies)\b", re.I)
+
+
+def parse_notice_details(text: str) -> dict:
+    """Facts pulled from a notice/description. Regex-based: good for typical Indian notices, not perfect."""
+    text = re.sub(r"(?<=[a-z,/])\n(?=[a-z0-9(])", " ", text)    # re-join lines wrapped by PDF extraction
+    details: dict = {}
+    if m := _AGE_RE.search(text):
+        details["age_limit"] = sentence_around(text, m.start(), m.end())
+    quals = [clean_text(s) for s in re.split(r"(?<=[.;])\s+|\n", text) if _QUAL_RE.search(s) and 25 <= len(s) <= 320]
+    if quals:
+        details["qualification"] = " ".join(dict.fromkeys(quals[:2]))[:400]
+    posts = list(dict.fromkeys(clean_text(p) for p in _POST_RE.findall(text)))[:3]
+    if posts:
+        details["posts"] = posts
+    if m := _VAC_RE.search(text):
+        details["vacancies"] = int(m.group(1))
+    return details
+
+
+_ADVT_RE = re.compile(r"\b([A-Z][A-Z0-9]{1,15}[:/ ][A-Za-z0-9:/()\-. ]{2,30}?20\d\d)\b")
+
+
+def search_query(job: Job) -> str:
+    title = re.sub(r"\s+-\s+[^-]{2,40}$", "", job.title)          # drop " - Outlet"
+    org = job.org.split(" - ")[0]
+    if job.row_mode and (m := _ADVT_RE.search(job.description)):
+        return f'{org} "{m.group(1).strip()}" advertisement'
+    extra = "" if org.lower() in title.lower() or org.startswith(("Govt", "Unknown")) else f" {org}"
+    return f"{title[:110]}{extra} official notification" if job.sector == "Govt" else f"{title[:110]}{extra} job description"
+
+
+_GENERIC_ORG = re.compile(r"^(govt|unknown|psu|state psc|ibps/banks|defence)", re.I)
+
+
+def is_relevant(job: Job, text: str, url: str = "") -> bool:
+    """A search hit is only used if it is about this job: the organisation is named and at least
+    40% of the headline's distinctive words appear. Without this, an unrelated notice (wrong
+    deadline, wrong age limit) could be attached to the job."""
+    low = f"{url} {text}".lower()      # the host (isro.gov.in) counts as naming the organisation
+    org = job.org.split(" - ")[0].strip()
+    if org and not _GENERIC_ORG.match(org) and org.lower() not in low:
+        aliases = {"powergrid": "pgcil", "pgcil": "powergrid", "rac": "drdo", "nielit": "nic"}
+        if aliases.get(org.lower(), "~") not in low:
+            return False
+    tokens = {t for t in headline_tokens(job.title) if not t.isdigit()}
+    if not tokens:
+        return True
+    return sum(t in low for t in tokens) / len(tokens) >= 0.4
+
+
+def apply_document(job: Job, text: str, via: str) -> None:
+    details = parse_notice_details(text)
+    details["via"] = via
+    job.details = details
+    job.jd = eligibility_window(text) if job.sector == "Govt" else text[:JD_MAX_CHARS]
+    if not job.deadline and (dl := extract_deadline(text)):
+        job.deadline = dl.isoformat()
+    if not job.degree_info or job.degree_info.startswith("Not stated"):
+        job.degree_info, notes = detect_degree(text)
+        job.notes = "; ".join(dict.fromkeys(filter(None, [job.notes, *notes])))
+    elif _GATE_RE.search(text) and "GATE" not in job.notes:
+        job.notes = "; ".join(filter(None, [job.notes, "GATE score mentioned"]))
+    if job.deadline and date.fromisoformat(job.deadline) < date.today():
+        job.matched, job.reason = False, "deadline passed (from notice)"
+
+
+def deep_fetch(job: Job, http: requests.Session, searcher: Searcher) -> str:
+    """Fetch the full description/notice for one job. Returns how it was obtained ('' = failed).
+    Order: direct link (decoded for Google News) -> search fallback on 403/429/empty -> linked notice PDF."""
+    target = decode_gnews_url(job.url) if "news.google.com" in job.url else job.url
+    if job.row_mode and not job.has_detail:
+        target = ""                       # listing page only: never read it as this job's description
+    doc, via = None, ""
+    if target:
+        try:
+            doc, via = fetch_document(http, target), "page"
+        except Exception as exc:
+            log.debug("deep fetch failed %s: %s", target, short_err(exc))
+    if doc is None or doc["status"] in (401, 403, 429, 451, 999) or len(doc["text"]) < 300:
+        for url in rank_urls(searcher.search(search_query(job)), job.sector):
+            try:
+                cand = fetch_document(http, url)
+            except Exception:
+                continue
+            if cand["status"] < 400 and len(cand["text"]) >= 300 and is_relevant(job, cand["text"], cand["url"]):
+                doc, via = cand, "search"
+                break
+            log.debug("search hit rejected as unrelated: %s", url)
+    if doc is None or len(doc["text"]) < 300:
+        return ""
+    text = doc["text"]
+    host = urlsplit(doc["url"]).netloc.lower()
+    for pdf_url in doc["pdfs"][:1]:
+        try:
+            pdf = fetch_document(http, pdf_url, depth=1)
+            if pdf["text"] and (via == "page" or is_relevant(job, pdf["text"], pdf["url"])):
+                text, via = f"{pdf['text']}\n\n{text}", f"{via}+pdf"
+                job.official_url = pdf_url
+        except Exception as exc:
+            log.debug("notice PDF failed %s: %s", pdf_url, short_err(exc))
+    if not job.official_url and (OFFICIAL_HOST_RE.search(host) or (via == "search" and not AGGREGATOR_RE.search(host))):
+        job.official_url = doc["url"]
+    if _GENERIC_ORG.match(job.org or "Unknown") and (named := org_from_host(job.official_url) or org_from_host(doc["url"])):
+        job.org = named                     # "Govt (see notice)" -> "BEL" once the official site is known
+    apply_document(job, text, via)
+    return via
+
+
+def deep_fetch_jobs(jobs: list[Job], http: requests.Session, searcher: Searcher, budget: int) -> dict:
+    """Deep-fetch govt and non-LinkedIn jobs (LinkedIn has its own description API below)."""
+    stats = {"ok": 0, "failed": 0, "via": {}}
+    for job in [j for j in jobs if j.matched and "linkedin.com" not in j.url][:budget]:
+        via = deep_fetch(job, http, searcher)
+        if via:
+            stats["ok"] += 1
+            stats["via"][via] = stats["via"].get(via, 0) + 1
+        else:
+            stats["failed"] += 1
         time.sleep(REQUEST_DELAY_SEC)
+    return stats
 
 
 def fetch_private_jds(jobs: list[Job], http: requests.Session, cfg: dict) -> None:
@@ -776,6 +1069,19 @@ def load_jd_map() -> dict:
         return {}
 
 
+def feed_duplicate_ids(jobs: list[dict]) -> set:
+    """IDs of news items that repeat an earlier news item (oldest copy is kept)."""
+    dups, seen = set(), []
+    for j in sorted(jobs, key=lambda x: x.get("first_seen", "")):
+        if not j.get("is_news"):
+            continue
+        if any(is_near_duplicate(j.get("title", ""), t) for t in seen):
+            dups.add(j.get("id"))
+        else:
+            seen.append(j.get("title", ""))
+    return dups
+
+
 def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) -> dict:
     today = date.today()
     expired_before = (today - timedelta(days=FEED_EXPIRED_GRACE_DAYS)).isoformat()
@@ -788,13 +1094,22 @@ def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) 
                  or (not j.get("deadline") and j.get("first_seen", "") >= stale_before))
         # re-apply today's title rules, so filter fixes also clean jobs already in the feed
         if alive and not title_rules(j.get("title", ""), j.get("sector", ""), j.get("summary", ""), cfg)[0]:
+            # recomputed every run so editing priority_keywords re-ranks the existing feed too
+            j["priority"] = job_priority(j.get("sector", ""), j.get("title", ""), j.get("org", ""), j.get("summary", ""), cfg)
+            if not j.get("snippet"):
+                j["snippet"] = make_snippet(j.get("title", ""), j.get("summary", ""))
             keep.append(j)
         elif alive:
             dropped += 1
     if dropped:
         log.info("Removed %d existing feed jobs that fail the current filters", dropped)
+    # feed-wide near-duplicate removal (the POWERGRID/PGCIL pair predates per-item dedupe): keep the oldest
+    dups = feed_duplicate_ids(keep)
+    if dups:
+        log.info("Removed %d duplicate notices from the feed", len(dups))
+        keep = [j for j in keep if j.get("id") not in dups]
     keep.sort(key=lambda j: j.get("first_seen", ""), reverse=True)
-    public_cfg = {k: cfg.get(k) for k in sorted(LIST_KEYS | set(INT_KEYS) | BOOL_MAP_KEYS) if k in cfg}
+    public_cfg = {k: cfg.get(k) for k in sorted(LIST_KEYS | set(INT_KEYS) | BOOL_MAP_KEYS | BOOL_KEYS) if k in cfg}
     return {"version": 2, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "push_public_key": os.environ.get("VAPID_PUBLIC_KEY", ""), "sources": status,
             "config": public_cfg, "jobs": keep[:FEED_MAX_JOBS]}
@@ -935,11 +1250,15 @@ def notify(jobs: list[Job], http: requests.Session) -> None:
 
 
 # --------------------------------------------------------------------------- run
-def step_summary(status: list[dict], jobs: list[Job], seeded: bool) -> None:
+def step_summary(status: list[dict], jobs: list[Job], seeded: bool, deep: dict | None = None) -> None:
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
         return
-    lines = ["## JobRadar run", "", f"Seed run (no alerts): **{seeded}**", "",
+    deep = deep or {}
+    deep_line = (f"Deep fetch: **{deep.get('ok', 0)}** new jobs with full text ({deep.get('via', {})}), "
+                 f"{deep.get('failed', 0)} failed · backfill {deep.get('backfill_ok', 0)} ok / {deep.get('backfill_failed', 0)} failed · "
+                 f"searches {deep.get('searches', 0)} ({deep.get('search_failed', 0)} failed)")
+    lines = ["## JobRadar run", "", f"Seed run (no alerts): **{seeded}**", "", deep_line, "",
              "| Source | OK | Items | New | Matched | Error |", "|---|---|---|---|---|---|"]
     for s in status:
         ok = "off" if not s["enabled"] else ("yes" if s["ok"] else "**no**")
@@ -1003,13 +1322,40 @@ def run(args: argparse.Namespace) -> int:
         log.info("%-30s %3d items %3d new %3d matched", src["name"], entry["items"], entry["new"], entry["matched"])
         time.sleep(REQUEST_DELAY_SEC)
 
-    enrich(new_matches, http)
+    searcher = Searcher(http)
+    deep = deep_fetch_jobs(new_matches, http, searcher, MAX_DEEP_FETCH_PER_RUN)
     fetch_private_jds(new_matches, http, cfg)
     new_matches = [j for j in new_matches if j.matched]
+
+    # Backfill: jobs already in the feed without a description get deep-fetched with the leftover budget,
+    # so older items fill in over a few runs. Expired / filtered-out ones are skipped.
+    jd_map = load_jd_map()
+    budget = MAX_DEEP_FETCH_PER_RUN - deep["ok"] - deep["failed"]
+    todays = date.today().isoformat()
+    retry_before = (date.today() - timedelta(days=3)).isoformat()
+    dup_ids = feed_duplicate_ids(old_feed)
+    backfill = [d for d in old_feed if d.get("id") not in dup_ids
+                and not d.get("has_jd") and d.get("backfill_failed", "") <= retry_before
+                and (not d.get("deadline") or d["deadline"] >= todays) and "linkedin.com" not in d.get("url", "")
+                and not title_rules(d.get("title", ""), d.get("sector", ""), d.get("summary", ""), cfg)[0]]
+    if budget > 0 and backfill:
+        jobs_bf = [Job.from_feed(d) for d in backfill[:budget]]
+        bf = deep_fetch_jobs(jobs_bf, http, searcher, budget)
+        for d, j in zip(backfill, jobs_bf):
+            if j.jd:
+                d.update(has_jd=True, deadline=j.deadline, degree=j.degree_info, notes=j.notes, org=j.org,
+                         official_url=j.official_url, details=j.details or {}, snippet=make_snippet(j.title, j.jd))
+                jd_map[d["id"]] = j.jd
+            else:
+                d["backfill_failed"] = today        # do not retry the same dead link every run
+        log.info("Backfill: %d existing jobs updated, %d failed", bf["ok"], bf["failed"])
+        deep["backfill_ok"], deep["backfill_failed"] = bf["ok"], bf["failed"]
+    deep["searches"], deep["search_failed"] = searcher.used, searcher.failed
+
     feed = build_feed(old_feed, [j.to_feed(now_iso) for j in new_matches], status, cfg)
     live_ids = {j["id"] for j in feed["jobs"]}
-    jd_map = {k: v for k, v in load_jd_map().items() if k in live_ids}
-    jd_map.update({j.uid: j.jd for j in new_matches if j.jd and j.uid in live_ids})
+    jd_map.update({j.uid: j.jd for j in new_matches if j.jd})
+    jd_map = {k: v for k, v in jd_map.items() if k in live_ids}
 
     enabled = [s for s in status if s["enabled"]]
     all_failed = bool(enabled) and all(s["ok"] is False for s in enabled)
@@ -1023,11 +1369,14 @@ def run(args: argparse.Namespace) -> int:
     write_json(FEED_PATH, feed)
     write_json(JD_PATH, jd_map)
     save_state(state)
-    step_summary(status, new_matches, seed)
+    step_summary(status, new_matches, seed, deep)
     if seed:
         log.info("Seeded. Feed has %d jobs; notifications start next run.", len(feed["jobs"]))
     elif not args.no_notify:
-        notify(new_matches, http)
+        alert = new_matches if cfg.get("notify_low_priority") else \
+            [j for j in new_matches if job_priority(j.sector, j.title, j.org, j.description, cfg) == "high"]
+        log.info("Notifying %d of %d new matches (low priority stays in the feed only)", len(alert), len(new_matches))
+        notify(alert, http)
     log.info("Done: %d new matches, feed %d jobs, %d/%d sources OK.", len(new_matches), len(feed["jobs"]),
              sum(bool(s["ok"]) for s in enabled), len(enabled))
     if all_failed:

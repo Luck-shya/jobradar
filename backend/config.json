@@ -6,11 +6,28 @@
   "sectors_enabled": { "Govt": true, "Private": true },
   "sources_enabled": {
     "isro": true, "news_drdo": true, "news_nic": true, "news_upsc": true, "news_ssc": true,
-    "news_bank_it": true, "news_state_psc": true, "news_psu_get": true, "linkedin": true
+    "news_bank_it": true, "news_state_psc": true, "news_psu_get": true, "news_defence": true, "linkedin": true
   },
+  "_priority": "Private: SDE roles only. Govt: defence organisations are high priority; other govt jobs stay in the feed as low priority (no push alerts).",
+  "notify_low_priority": false,
   "linkedin_keywords": [
-    "Software Engineer fresher", "SDE 1", "Junior Software Engineer",
-    "QA Engineer", "Technical Support Engineer", "Systems Analyst"
+    "SDE 1", "Software Engineer fresher", "Junior Software Engineer",
+    "Associate Software Engineer", "Software Development Engineer", "Backend Developer fresher"
+  ],
+  "private_role_keywords": [
+    "software engineer", "software developer", "software development engineer", "sde", "sde-1", "sde 1", "sde i", "sde-i",
+    "junior software engineer", "associate software engineer", "graduate software engineer", "software engineer i",
+    "member of technical staff", "backend developer", "backend engineer", "frontend developer", "front end developer",
+    "full stack developer", "full-stack developer", "fullstack developer", "full stack engineer", "java developer",
+    "python developer", "application developer", "web developer", "developer"
+  ],
+  "priority_keywords": [
+    "drdo", "rac", "defence", "defense", "ada", "aeronautical development agency", "hal", "hindustan aeronautics",
+    "bel", "bharat electronics", "bdl", "bharat dynamics", "beml", "midhani", "grse", "garden reach", "mazagon",
+    "goa shipyard", "hindustan shipyard", "cochin shipyard", "ordnance", "munitions india", "avnl", "aweil",
+    "yantra india", "indian army", "indian navy", "indian air force", "afcat", "tgc", "technical graduate course",
+    "ssc tech", "short service commission", "coast guard", "dgqa", "dgaqa", "cme", "military engineer services",
+    "border roads", "ntro", "brahmos", "dpsu", "cair", "lrde", "dlrl"
   ],
   "custom_rss": [],
   "role_keywords": [
@@ -22,7 +39,9 @@
     "systems analyst", "system analyst", "it analyst",
     "scientist b", "scientist 'b'", "scientist-b", "scientist 'sc'", "scientist sc",
     "scientist/engineer", "scientist / engineer", "scientist/engineer 'sc'", "scientist/engineers",
-    "scientific officer", "it officer", "specialist officer", "technical officer"
+    "scientific officer", "it officer", "specialist officer", "technical officer",
+    "trainee engineer", "project engineer", "management trainee", "technical graduate course", "tgc", "afcat",
+    "ssc tech", "short service commission", "technical entry"
   ],
   "tech_keywords": [
     "computer science", "information technology", "cse", "software", "python", "java", "c++",
@@ -45,6 +64,7 @@
   "exclude_title_keywords": [
     "senior", "sr", "sr.", "lead", "principal", "staff engineer", "manager", "architect", "director",
     "head", "vp", "intern", "internship",
+    "iii", "l3", "l-3", "level 3", "level-3", "level iii", "iv", "l4", "level 4", "tier 3",
     "answer key", "admit card", "hall ticket", "result", "results", "response sheet", "selection panel",
     "shortlisted", "short-listed", "shortlist", "short list", "screened", "schedule of interview",
     "interview schedule", "interview date", "call letter", "merit list", "syllabus", "cut off", "cutoff",
