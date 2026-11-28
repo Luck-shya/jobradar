@@ -137,6 +137,32 @@ What it will and won't do:
   "Remember for 15 min" ticked, then reload the HTTP page.
 - **Auto-fill per site** (panel checkbox): fills empty fields as the page loads, but only while the vault is unlocked.
 
+## 11. v2.2: PDF resumes, priority feed, full job details
+
+**Upload your resume PDF:** Resume tab → **Choose a PDF**. Text is extracted on the phone with pdf.js 6.5.438, which is
+served from `mobile_app/vendor/pdfjs/` (no CDN). Check the preview (`## ` headings, `- ` bullets), then tap
+**Encrypt & save**. Only the text is kept, in the vault. Scanned (image-only) PDFs have no text layer and won't work.
+
+**Priority feed:**
+- Private jobs: SDE roles only (Settings → Filters → *Private: SDE role keywords*).
+- Govt defence jobs (DRDO, HAL, BEL, BDL, shipyards, Army/Navy/Air Force technical entries) are ★ high priority.
+  Other govt jobs show as *Low priority*, are sorted last and **don't trigger push alerts**. Turn alerts on for them
+  in Settings if you want.
+
+**Full job details:** each run now deep-fetches the job page or official notice PDF. Up to 18 jobs per run, including
+older jobs without details. When a link is blocked or is a Google News redirect, it searches for the notice:
+- With no setup it uses DuckDuckGo's HTML page. It often refuses cloud servers, so expect some misses.
+- More reliable: add a **Brave Search API** key as the repo secret `BRAVE_API_KEY`, and add it to the
+  "Scrape, filter, notify" step's `env:` in `scraper.yml`. Check Brave's current free-tier terms first.
+- A search result is only used if it names the same organisation and most of the headline's words.
+
+**Tailoring:**
+- The ATS score is a transparent estimate, not what Workday or Taleo compute.
+- The keyword checklist lets you confirm a gap you really have ("I have this"). It is then added to your
+  Skills line for every job.
+- Every draft, including AI output, is fact-checked against your resume and vault. Numbers are checked with
+  their context ("4 years", "12 engineers"), along with employers, degrees and skills.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
