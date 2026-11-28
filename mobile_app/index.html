@@ -115,7 +115,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.3.2';
+const APP_VERSION = '2.3.3';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -298,10 +298,10 @@ function roleName(j) {
   if (!j.is_news) return cleanTitle(t) || t;
   // news headline: "ISRO Recruitment 2026: 63 Scientist/Engineer posts…", "IBPS SO 2027 - IT Officer Notification"
   // -> pick the segment that names the post, then strip boilerplate
-  const roles = cfg('role_keywords') || [];
+  const roles = [...(cfg('role_keywords') || []), ...(j.sector === 'Govt' ? cfg('officer_entry_keywords') || [] : [])];
   const segs = t.split(/\s+[-–:|]\s+|:\s+/).map(s => s.trim()).filter(Boolean);
   const seg = segs.find(s => kwHit(normQuotes(s).toLowerCase(), roles)) || segs[segs.length > 1 ? 1 : 0] || t;
-  const out = seg.replace(/\b(recruitment|notification|notice|out|released|apply online|apply now|last date extended|updates?)\b/gi, '')
+  const out = seg.replace(/\b(recruitment|notification|notice|out|released|apply online|apply now|last date extended|updates?)\b|\((?:soon|out|released|today)\)/gi, '')
     .replace(/\b20\d\d\b/g, '').replace(/\s{2,}/g, ' ').replace(/^[\s,:-]+|[\s,:-]+$/g, '');
   return out.length >= 4 ? out : t;
 }
