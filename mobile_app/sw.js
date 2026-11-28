@@ -3,7 +3,7 @@
    - feed (data/jobs.json, data/jd.json): network-first, falls back to the last saved copy offline
    - no push notifications (removed in 2.2.1)
    Bump VERSION whenever index.html / app.css / icons change so phones pick up the update. */
-const VERSION = '2.3.7';
+const VERSION = '2.3.8';
 const SHELL_CACHE = `jr-shell-${VERSION}`;
 const DATA_CACHE = 'jr-data-v1';
 const SHELL = ['./', './index.html', './manifest.json', './app.css',

@@ -79,6 +79,22 @@
   <div id="sheet-body" class="mx-auto max-w-2xl space-y-4 px-4 py-4 pb-24"></div>
 </div>
 
+<!-- ======================= Resume import review (full-screen) ======================= -->
+<div id="import-sheet" hidden class="fixed inset-0 z-40 overflow-y-auto bg-slate-50 dark:bg-slate-950" role="dialog" aria-modal="true" aria-labelledby="import-title">
+  <div class="safe-top sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+    <div class="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
+      <button id="import-close" aria-label="Close" class="rounded-lg p-2 active:bg-slate-100 dark:active:bg-slate-800">
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="min-w-0 flex-1">
+        <p class="text-xs font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">Review before saving</p>
+        <h2 id="import-title" class="truncate text-sm font-semibold">Extracted details</h2>
+      </div>
+    </div>
+  </div>
+  <div id="import-body" class="mx-auto max-w-2xl space-y-4 px-4 pt-4"></div>
+</div>
+
 <!-- ======================= Settings ======================= -->
 <main id="view-settings" hidden class="mx-auto max-w-2xl space-y-4 px-4 pt-3 pb-6"></main>
 
@@ -115,7 +131,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.3.7';
+const APP_VERSION = '2.3.8';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -564,6 +580,7 @@ const VAULT_TEMPLATE = [
     ['Branch', 'Computer Science & Engineering'], ['Duration', '2020 – 2024'], ['Passing year', '2024'], ['CGPA', '8.12 / 10'],
     ['Percentage equivalent', '77.1%'], ['University roll no.', 'YOUR_UNIV_ROLL'], ['Backlogs', '0 active, 0 history']]],
   ['GATE', [['Year / paper', '2025 / CS'], ['Score', '612'], ['AIR', '4210'], ['Registration no.', 'YOUR_GATE_REG'], ['Valid till', '31-03-2028']]],
+  ['Defence exams', [['AFCAT roll no.', 'YOUR_AFCAT_ROLL']]],
   ['Experience', [['Total experience', '1 year 4 months'], ['Current company', 'Sample Solutions LLP'],
     ['Current designation', 'Associate Software Engineer'],
     ['Current role', 'Associate Software Engineer, Sample Solutions LLP (Aug 2024 – present)'],
@@ -773,6 +790,81 @@ function renderUnlock(el, after, why = 'Enter your passphrase. It never leaves t
   setTimeout(() => form.querySelector('input')?.focus(), 50);
 }
 
+/* ---------- Vault entry points: PDF import + structured manual fields ---------- */
+let manualOpen = false;
+// Non-resume fields that forms ask for. Each maps to an ordinary vault field (section + label), so autofill and
+// the Copy buttons keep working, and everything is saved in the same encrypted vault object.
+const MANUAL_FIELDS = [
+  { k: 'father', sec: 'Personal', label: "Father's name", name: "Father's name" },
+  { k: 'mother', sec: 'Personal', label: "Mother's name", name: "Mother's name" },
+  { k: 'dob', sec: 'Personal', label: 'Date of birth', name: 'Date of birth', type: 'date' },
+  { k: 'category', sec: 'Personal', label: 'Category', name: 'Category', type: 'select', options: ['General', 'OBC-NCL', 'SC', 'ST', 'EWS'] },
+  { k: 'gate', sec: 'GATE', label: 'Registration no.', name: 'GATE registration no.' },
+  { k: 'afcat', sec: 'Defence exams', label: 'AFCAT roll no.', name: 'AFCAT roll no.' },
+  { k: 'notice', sec: 'Screening answers', label: 'Notice period', name: 'Notice period', list: ['Immediate', '15 days', '30 days', '60 days', '90 days'] },
+  { k: 'reloc', sec: 'Screening answers', label: 'Relocation', name: 'Relocation preference', list: ['Yes, willing to relocate anywhere in India', 'Yes, within my state only', 'No'] },
+];
+const QA_SKIP = /^(notice period|relocation)$/i;
+// Forms in India use DD-MM-YYYY and the autofill script reads that format; the date picker speaks YYYY-MM-DD.
+const dobToInput = v => { const m = String(v || '').match(/^(\d{1,2})\D(\d{1,2})\D(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; };
+const dobFromInput = v => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
+const vaultSection = title => vault.sections.find(x => x.title.toLowerCase() === title.toLowerCase());
+function setVaultField(secTitle, label, value) {
+  let { s, f } = vaultLookup(secTitle, label);
+  if (!s) { s = { id: uid(), title: secTitle, open: false, fields: [] }; vault.sections.push(s); }
+  if (!f) { f = { id: uid(), label, value: '' }; s.fields.push(f); }
+  f.value = value;
+  return f;
+}
+function manualFormHTML() {
+  const val = m => { const v = vaultLookup(m.sec, m.label).f?.value || ''; return isPlaceholder(`${m.sec}|${m.label}`, v) ? '' : v; };
+  const input = m => {
+    const v = val(m), cls = 'mt-1 w-full rounded-lg border border-slate-200 bg-transparent px-3 py-2 text-sm dark:border-slate-700';
+    if (m.type === 'date') return `<input type="date" data-mf="${m.k}" value="${esc(dobToInput(v))}" class="${cls}">`;
+    if (m.type === 'select') {
+      const opts = [...new Set([...m.options, ...(v ? [v] : [])])];
+      return `<select data-mf="${m.k}" class="${cls}"><option value="">Choose…</option>${opts.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    }
+    return `<input data-mf="${m.k}" value="${esc(v)}" ${m.list ? `list="dl-${m.k}"` : ''} autocomplete="off" class="${cls}">${m.list ? `<datalist id="dl-${m.k}">${m.list.map(o => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}`;
+  };
+  const qa = vaultSection('Screening answers')?.fields.filter(f => !QA_SKIP.test(f.label)) || [];
+  return `
+    <section id="v-manual" class="mt-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex items-center"><h2 class="font-semibold">Manual fields</h2>
+        <span id="v-manual-saved" class="ml-auto text-xs text-slate-400">Saves as you type</span></div>
+      <p class="mt-1 text-xs text-slate-500">Details a resume doesn't carry. They live in the same ${vaultEncrypted() ? 'encrypted ' : ''}vault, so autofill and the Copy buttons below use them.</p>
+      <div class="mt-3 grid gap-3 sm:grid-cols-2">${MANUAL_FIELDS.map(m => `<label class="block text-xs font-medium text-slate-600 dark:text-slate-300">${esc(m.name)}${input(m)}</label>`).join('')}</div>
+      <h3 class="mt-5 text-sm font-semibold">Custom questions &amp; answers</h3>
+      <p class="text-xs text-slate-500">Pre-written answers for screening questions ("Why should we hire you?").</p>
+      <div class="mt-2 space-y-3">${qa.map(f => `
+        <div class="rounded-xl border border-slate-200 p-2 dark:border-slate-700" data-qa="${f.id}">
+          <input data-qa-label value="${esc(f.label)}" placeholder="Question" aria-label="Question" class="w-full rounded-lg border-0 bg-transparent px-1 py-1 text-xs font-semibold">
+          <textarea data-qa-value rows="${Math.min(5, Math.max(2, Math.ceil(f.value.length / 45)))}" placeholder="Your answer" aria-label="Answer" class="mt-1 w-full rounded-lg border border-slate-200 bg-transparent px-2 py-1.5 text-sm dark:border-slate-700">${esc(f.value)}</textarea>
+        </div>`).join('')}</div>
+      <div class="mt-3 flex gap-2 text-sm">
+        <button data-vact="qa-add" class="rounded-xl border border-indigo-300 px-3 py-2 font-medium text-indigo-700 dark:border-indigo-800 dark:text-indigo-300">+ Add question</button>
+        <button data-vact="manual" class="ml-auto rounded-xl bg-indigo-600 px-4 py-2 font-semibold text-white">Done</button>
+      </div>
+    </section>`;
+}
+function vaultEntryCardsHTML() {
+  const card = 'flex min-h-[96px] flex-col justify-center gap-1 rounded-2xl border-2 p-3 text-left';
+  return `
+    <div class="grid grid-cols-2 gap-3">
+      <label for="vaultPdfInput" id="v-drop" class="${card} cursor-pointer border-dashed border-indigo-300 bg-white active:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900 dark:active:bg-slate-800 ${pdfBusy ? 'opacity-60' : ''}">
+        <span class="text-sm font-semibold">📄 Import from PDF resume</span>
+        <span class="text-[11px] leading-snug text-slate-500">${pdfBusy ? 'Reading…' : 'Name, contact, college, degree, CGPA, skills, certifications'}</span>
+      </label>
+      <input type="file" id="vaultPdfInput" accept=".pdf,application/pdf" class="hidden" ${pdfBusy ? 'disabled' : ''}>
+      <button data-vact="manual" aria-expanded="${manualOpen}" class="${card} ${manualOpen ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950' : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900'}">
+        <span class="text-sm font-semibold">✏️ Edit / add manual fields</span>
+        <span class="text-[11px] leading-snug text-slate-500">Parents' names, DOB, category, GATE ID, AFCAT roll no., notice period, Q&amp;A</span>
+      </button>
+    </div>
+    <div id="v-pdf-status" class="${pdfBusy || pdfError ? 'mt-3' : ''}">${pdfBusy || pdfError ? pdfStatusHTML() : ''}</div>
+    ${manualOpen ? manualFormHTML() : ''}`;
+}
+
 function renderVault() {
   const el = $('#view-vault');
   if (!vault) return renderUnlock(el, renderVault);
@@ -798,7 +890,8 @@ function renderVault() {
   const enc = vaultEncrypted();
   const missing = missingTemplateFields();
   el.innerHTML = `
-    <div class="flex items-center gap-2">
+    ${vaultEntryCardsHTML()}
+    <div class="mt-4 flex items-center gap-2">
       <input id="vault-search" type="search" value="${esc(vaultFilter)}" placeholder="Find a field (e.g. roll, CGPA)"
         class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-900">
       <button data-vact="toggleedit" class="rounded-xl border px-3 py-2.5 text-sm font-semibold ${vaultEdit ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 dark:border-slate-700'}">${vaultEdit ? 'Done' : 'Edit'}</button>
@@ -863,6 +956,13 @@ $('#view-vault').addEventListener('click', async e => {
     e.preventDefault();
     const sec = vault.sections.find(s => s.id === secId);
     copyText(sec.fields.map(f => `${f.label}: ${f.value}`).join('\n'), `${sec.title} copied`);
+  } else if (act === 'manual') {
+    manualOpen = !manualOpen; renderVault();
+    if (manualOpen) $('#v-manual')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  } else if (act === 'qa-add') {
+    const f = setVaultField('Screening answers', `Question ${(vaultSection('Screening answers')?.fields.length || 0) + 1}`, '');
+    await vaultSave(); renderVault();
+    $(`[data-qa="${CSS.escape(f.id)}"] [data-qa-label]`)?.select();
   } else if (act === 'toggleedit') { vaultEdit = !vaultEdit; renderVault(); }
   else if (act === 'lock') { vaultLock(); renderVault(); }
   else if (act === 'addfield') {
@@ -924,6 +1024,19 @@ $('#view-vault').addEventListener('input', e => {
     return;
   }
   if (!vault) return;
+  if (e.target.dataset.mf || e.target.closest?.('[data-qa]')) {
+    if (e.target.dataset.mf) {
+      const m = MANUAL_FIELDS.find(x => x.k === e.target.dataset.mf);
+      setVaultField(m.sec, m.label, m.type === 'date' ? dobFromInput(e.target.value) : e.target.value.trim());
+    } else {
+      const f = vaultSection('Screening answers')?.fields.find(x => x.id === e.target.closest('[data-qa]').dataset.qa);
+      if (f) f['qaLabel' in e.target.dataset ? 'label' : 'value'] = e.target.value;
+    }
+    const st = $('#v-manual-saved'); if (st) st.textContent = 'Saving…';
+    clearTimeout(vaultInputTimer);
+    vaultInputTimer = setTimeout(async () => { await vaultSave(); const s2 = $('#v-manual-saved'); if (s2) s2.textContent = vaultEncrypted() ? 'Saved · encrypted' : 'Saved'; }, 400);
+    return;
+  }
   if (e.target.dataset.sectitle) {
     vault.sections.find(s => s.id === e.target.dataset.sectitle).title = e.target.value;
   } else if (e.target.dataset.in) {
@@ -948,7 +1061,18 @@ $('#view-vault').addEventListener('submit', async e => {
   toast('Vault encrypted');
 });
 
+$('#view-vault').addEventListener('dragover', e => { if (e.target.closest('#v-drop')) e.preventDefault(); });
+$('#view-vault').addEventListener('drop', e => {
+  if (!e.target.closest('#v-drop')) return;
+  e.preventDefault();
+  handlePdf(e.dataTransfer?.files?.[0]);
+});
 $('#view-vault').addEventListener('change', async e => {
+  if (e.target.id === 'vaultPdfInput') { const f = e.target.files[0]; e.target.value = ''; return handlePdf(f); }
+  if (e.target.dataset.mf) {                    // selects / date pickers on browsers that fire no 'input'
+    e.target.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
   if (e.target.id !== 'vault-import' || !e.target.files[0]) return;
   try {
     const data = JSON.parse(await e.target.files[0].text());
@@ -2016,20 +2140,21 @@ function pdfStatusHTML() {
 }
 async function handlePdf(file) {
   if (!vault || pdfBusy || !file) return;
-  pdfBusy = true; pdfError = ''; pdfDraft = null; pdfProgress = 'Loading PDF reader…';
-  renderResume();
+  pdfBusy = true; pdfError = ''; pdfDraft = null; mined = null; pdfProgress = 'Loading PDF reader…';
+  if (currentTab === 'vault') renderVault();
   try {
     pdfDraft = await extractPdf(file, (p, n) => {
       pdfProgress = `Extracting text: page ${p} of ${n}…`;
-      const s = $('#r-pdf-status'); if (s) s.innerHTML = pdfStatusHTML();
+      const st = $('#v-pdf-status'); if (st) st.innerHTML = pdfStatusHTML();
     });
+    try { mined = mineFields(mineResume(pdfDraft.text), 'pdf'); }
+    catch (e) { console.warn('resume mining failed', e); mined = { from: 'pdf', rows: [], empty: true }; }
   } catch (e) {
     pdfError = pdfErrorMessage(e);
   } finally {
     pdfBusy = false;
-    if (pdfDraft) { try { mined = mineFields(mineResume(pdfDraft.text), 'pdf'); } catch (e) { console.warn('resume mining failed', e); } }
-    renderResume();
-    if (pdfDraft) $('#r-pdf-preview')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (currentTab === 'vault') renderVault();
+    if (pdfDraft) openImportSheet();
   }
 }
 
@@ -2200,7 +2325,7 @@ function mineFields(found, from) {
 const VAULT_PROTECTED_SECTIONS = /^(gate|screening answers)$/i;
 const VAULT_PROTECTED_LABELS = /roll|registration|father|mother|date of birth|\bdob\b|gender|category|pwbd|nationality|address|pin code|aadhaar|\bpan\b|passport|backlog|why apply|notice period|relocation|ctc|shift|bond|about me|strength|weakness|career goal/i;
 const vaultProtected = (sec, label) => VAULT_PROTECTED_SECTIONS.test(sec) || VAULT_PROTECTED_LABELS.test(label);
-async function syncMinedToVault() {
+async function syncMinedToVault(save = true) {
   if (!vault || !mined) return 0;
   let n = 0;
   for (const r of mined.rows) {
@@ -2210,22 +2335,28 @@ async function syncMinedToVault() {
     if (!f) { f = { id: uid(), label: r.label, value: '' }; s.fields.push(f); }
     f.value = r.value.trim(); n++;
   }
-  if (n) await vaultSave();        // AES-256-GCM when a passphrase is set
+  if (n && save) await vaultSave();        // AES-256-GCM when a passphrase is set
   return n;
 }
-function minedHTML() {
+const isSampleResume = t => /YOUR_SURNAME|REPLACE:/.test(t || '');
+function importSheetHTML() {
   if (!mined) return '';
-  if (mined.empty) return `<section class="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
-      No vault details recognised in this resume. <button data-ract="minedclose" class="ml-1 underline">Close</button></section>`;
-  const n = mined.rows.filter(r => r.checked).length;
-  const enc = vaultEncrypted();
+  const enc = vaultEncrypted(), rows = mined.rows || [];
+  const fromPdf = mined.from === 'pdf' && pdfDraft;
+  const realMaster = !isSampleResume(vault.resume.master) && vault.resume.master.trim().length > 0;
   return `
-    <section id="r-mined" class="rounded-2xl border border-indigo-200 bg-white p-4 dark:border-indigo-900 dark:bg-slate-900">
-      <div class="flex items-center gap-2"><h2 class="font-semibold">Extracted details</h2>
-        <span class="text-xs text-slate-500">from ${mined.from === 'pdf' ? 'the PDF' : 'your master resume'}</span>
-        <button data-ract="minedclose" aria-label="Close" class="ml-auto rounded p-1 text-slate-400">✕</button></div>
-      <p class="mt-1 text-xs text-slate-500">Ticked rows overwrite the vault value. Empty or sample vault values are ticked for you; fields you already filled are not. Edit anything that looks wrong.</p>
-      <ul class="mt-2 divide-y divide-slate-100 dark:divide-slate-800">${mined.rows.map((r, i) => `
+    <section class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <p class="text-sm">${fromPdf
+        ? `<span class="font-semibold text-emerald-700 dark:text-emerald-400">✓ ${esc(pdfDraft.name)}</span> · ${pdfDraft.pages} page${pdfDraft.pages > 1 ? 's' : ''} · ${pdfDraft.words} words`
+        : 'From your saved master resume'}</p>
+      ${fromPdf && pdfDraft.badPages?.length ? `<p class="mt-1 text-xs text-amber-700 dark:text-amber-400">Page${pdfDraft.badPages.length > 1 ? 's' : ''} ${pdfDraft.badPages.join(', ')} could not be read.</p>` : ''}
+      <p class="mt-2 text-xs text-slate-500">Ticked rows overwrite the vault value. Empty or sample values are ticked for you; values you typed yourself are not.
+        Roll numbers, GATE details, parents' names, IDs and screening answers are never touched by an import.</p>
+    </section>
+
+    <section class="rounded-2xl border border-indigo-200 bg-white p-4 dark:border-indigo-900 dark:bg-slate-900">
+      <h3 class="font-semibold">Details found (${rows.length})</h3>
+      ${rows.length ? `<ul class="mt-1 divide-y divide-slate-100 dark:divide-slate-800">${rows.map((r, i) => `
         <li class="flex items-start gap-2 py-2">
           <input type="checkbox" data-mchk="${i}" ${r.checked ? 'checked' : ''} ${r.same ? 'disabled' : ''} class="mt-6 h-5 w-5 shrink-0 accent-indigo-600" aria-label="Sync ${esc(r.label)}">
           <label class="min-w-0 flex-1 text-xs"><span class="font-medium text-slate-700 dark:text-slate-200">${esc(r.label)}</span>
@@ -2233,12 +2364,84 @@ function minedHTML() {
             <input data-mval="${i}" value="${esc(r.value)}" class="mt-0.5 w-full rounded-lg border border-slate-200 bg-transparent px-2 py-1.5 text-sm dark:border-slate-700">
             <span class="mt-0.5 block truncate text-[11px] ${r.same ? 'text-emerald-600' : 'text-slate-400'}">${r.same ? 'Already in vault' : r.current ? 'Vault now: ' + esc(r.current) : 'Vault now: empty'}</span>
           </label>
-        </li>`).join('')}</ul>
-      ${enc ? '' : '<p class="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">Your vault has no passphrase, so it is stored unencrypted. Set one in the Vault tab to get AES-256 encryption.</p>'}
-      <button data-ract="minedsync" id="r-mined-sync" ${n ? '' : 'disabled'} class="mt-3 w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white disabled:opacity-40">
-        ${enc ? '🔒 ' : ''}Sync ${n} field${n === 1 ? '' : 's'} to Vault</button>
-    </section>`;
+        </li>`).join('')}</ul>` : '<p class="mt-2 text-sm text-slate-500">No contact, education or skills details were recognised. You can still save the text as your master resume.</p>'}
+    </section>
+
+    ${fromPdf ? `<section class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <label class="flex items-start gap-3 text-sm"><input id="imp-master" type="checkbox" checked class="mt-0.5 h-5 w-5 shrink-0 accent-indigo-600">
+        <span><b>Save the text as my master resume</b><span class="block text-xs text-slate-500">Tailor resume uses it as the baseline for every job.${realMaster ? ' This replaces your current master resume.' : ''}</span></span></label>
+      <details class="mt-3"><summary class="cursor-pointer text-xs font-medium text-indigo-700 dark:text-indigo-300">Check or fix the extracted text</summary>
+        <p class="mt-2 text-xs text-slate-500">Headings should start with <code>## </code>, bullets with <code>- </code>. Two-column PDFs can come out in the wrong order.</p>
+        <textarea id="imp-text" rows="14" spellcheck="false" class="mt-2 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-2 font-mono text-xs leading-relaxed dark:border-slate-700">${esc(pdfDraft.text)}</textarea>
+      </details>
+    </section>` : ''}
+
+    ${enc ? '' : '<p class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">No passphrase is set, so this is saved <b>unencrypted</b>. Set one under Security &amp; backup in the Vault tab to get AES-256-GCM.</p>'}
+
+    <div class="safe-bottom sticky bottom-0 -mx-4 border-t border-slate-200 bg-slate-50/95 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
+      <button id="imp-sync" class="w-full rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white disabled:opacity-40">${enc ? '🔒 ' : ''}Sync Extracted Details to Vault</button>
+      <p id="imp-sync-sub" class="mt-1 text-center text-xs text-slate-500">${importSummary()}</p>
+    </div>`;
 }
+function importSummary() {
+  const n = (mined?.rows || []).filter(r => r.checked).length;
+  const text = mined?.from === 'pdf' && pdfDraft && ($('#imp-master')?.checked ?? true);
+  return [n ? `${n} field${n === 1 ? '' : 's'}` : '', text ? 'master resume' : ''].filter(Boolean).join(' + ') || 'Nothing selected';
+}
+function openImportSheet() {
+  if (!mined || !vault) return;
+  $('#import-body').innerHTML = importSheetHTML();
+  $('#import-sheet').hidden = false;
+  document.body.style.overflow = 'hidden';
+  $('#import-sheet').scrollTop = 0;
+  refreshImportButton();
+}
+function closeImportSheet() {
+  $('#import-sheet').hidden = true;
+  document.body.style.overflow = '';
+  mined = null; pdfDraft = null;
+}
+function refreshImportButton() {
+  const sub = $('#imp-sync-sub'), b = $('#imp-sync');
+  if (sub) sub.textContent = importSummary();
+  if (b) { b.disabled = importSummary() === 'Nothing selected'; b.textContent = `${vaultEncrypted() ? '🔒 ' : ''}Sync Extracted Details to Vault`; }
+}
+async function syncImport() {
+  const fields = await syncMinedToVault(false);
+  let text = false;
+  if (mined.from === 'pdf' && pdfDraft && $('#imp-master')?.checked) {
+    const t = ($('#imp-text')?.value || pdfDraft.text).trim() + '\n';
+    const replacing = !isSampleResume(vault.resume.master) && vault.resume.master.trim() && vault.resume.master.trim() !== t.trim();
+    if (t.length < 200) toast('The extracted text is too short to use as a resume');
+    else if (!replacing || confirm('Replace your current master resume with the text from this PDF?')) {
+      vault.resume.master = t;
+      vault.resume.updated = new Date().toISOString();
+      vault.resume.source = { type: 'pdf', name: pdfDraft.name, pages: pdfDraft.pages, words: (t.match(/\S+/g) || []).length, at: pdfDraft.at };
+      text = true;
+    }
+  }
+  if (fields || text) await vaultSave();       // ONE save: fields + resume go into the same AES-256-GCM blob
+  closeImportSheet();
+  if (currentTab === 'vault') renderVault();
+  if (currentTab === 'resume') renderResume();
+  const what = [fields ? `${fields} field${fields === 1 ? '' : 's'}` : '', text ? 'master resume' : ''].filter(Boolean).join(' + ');
+  toast(!what ? 'Nothing saved' : vaultEncrypted() ? `Saved ${what} (AES-256 encrypted)` : `Saved ${what}, but the vault is NOT encrypted`);
+}
+$('#import-close').addEventListener('click', closeImportSheet);
+$('#import-body').addEventListener('input', e => {
+  if (e.target.dataset.mval != null && mined) mined.rows[+e.target.dataset.mval].value = e.target.value;
+  if (e.target.id === 'imp-text' && pdfDraft) pdfDraft.text = e.target.value;
+});
+$('#import-body').addEventListener('change', e => {
+  if (e.target.dataset.mchk != null && mined) mined.rows[+e.target.dataset.mchk].checked = e.target.checked;
+  refreshImportButton();
+});
+$('#import-body').addEventListener('click', async e => {
+  const b = e.target.closest('#imp-sync');
+  if (!b || !mined) return;
+  b.disabled = true;
+  try { await syncImport(); } catch (err) { b.disabled = false; toast(err.message || String(err)); }
+});
 
 /* --- Resume tab --- */
 function renderResume() {
@@ -2250,26 +2453,11 @@ function renderResume() {
   const def = AI_DEFAULTS[ai.provider] || {};
   const src = vault.resume.source;
   el.innerHTML = `
-    <section class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-      <h2 class="font-semibold">Upload resume PDF</h2>
-      <p class="mt-1 text-xs text-slate-500">Text is extracted on this phone; the PDF itself is never uploaded or stored. You review the text, then it is saved into your ${vaultEncrypted() ? 'AES-256 encrypted ' : ''}vault as your master resume.</p>
-      <label for="resumePdfInput" id="r-drop" class="mt-3 flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 px-4 py-6 text-center active:bg-slate-50 dark:border-slate-700 dark:active:bg-slate-800">
-        <svg class="h-8 w-8 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
-        <span class="text-sm font-semibold text-indigo-700 dark:text-indigo-300">${pdfBusy ? 'Reading…' : 'Choose a PDF'}</span>
-        <span class="text-xs text-slate-500">or drop it here · text-based PDF · max 15 MB</span>
-      </label>
-      <input type="file" id="resumePdfInput" accept=".pdf,application/pdf" class="hidden" ${pdfBusy ? 'disabled' : ''}>
-      <div id="r-pdf-status" class="mt-3">${pdfStatusHTML()}</div>
-      ${pdfDraft ? `<div class="mt-3 space-y-2">
-        <p class="text-xs text-slate-500">Check the text before saving: headings should start with <code>## </code> and bullets with <code>- </code>.
-          Two-column PDFs can come out in the wrong order; fix it here.</p>
-        <textarea id="r-pdf-preview" rows="16" spellcheck="false" class="w-full rounded-xl border border-indigo-300 bg-transparent px-3 py-2 font-mono text-xs leading-relaxed dark:border-indigo-800">${esc(pdfDraft.text)}</textarea>
-        <div class="flex flex-wrap gap-2 text-sm">
-          <button data-ract="savepdf" class="rounded-xl bg-indigo-600 px-3 py-2 font-semibold text-white">${vaultEncrypted() ? 'Encrypt & save as master resume' : 'Save as master resume'}</button>
-          <button data-ract="discardpdf" class="rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-700">Discard</button>
-        </div></div>` : ''}
+    <section class="flex items-center gap-3 rounded-2xl border border-indigo-200 bg-white p-4 dark:border-indigo-900 dark:bg-slate-900">
+      <p class="min-w-0 flex-1 text-sm"><b>Resume PDF import is in the Vault tab.</b>
+        <span class="block text-xs text-slate-500">One upload fills your vault and saves the text below as your master resume.</span></p>
+      <button data-ract="gotoimport" class="shrink-0 rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white">📄 Import PDF</button>
     </section>
-    ${minedHTML()}
 
     <section class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
       <div class="flex items-center"><h2 class="font-semibold">Master resume</h2>
@@ -2331,8 +2519,6 @@ function renderResume() {
 
 let resumeTimer;
 $('#view-resume').addEventListener('input', e => {
-  if (e.target.id === 'r-pdf-preview' && pdfDraft) { pdfDraft.text = e.target.value; return; }
-  if (e.target.dataset.mval != null && mined) { mined.rows[+e.target.dataset.mval].value = e.target.value; return; }
   if (e.target.id !== 'r-master' || !vault) return;
   vault.resume.master = e.target.value;
   vault.resume.updated = new Date().toISOString();
@@ -2341,21 +2527,8 @@ $('#view-resume').addEventListener('input', e => {
   clearTimeout(resumeTimer);
   resumeTimer = setTimeout(async () => { await vaultSave(); const s = $('#r-saved'); if (s) s.textContent = 'Saved'; }, 600);
 });
-$('#view-resume').addEventListener('dragover', e => { if (e.target.closest('#r-drop')) e.preventDefault(); });
-$('#view-resume').addEventListener('drop', e => {
-  if (!e.target.closest('#r-drop')) return;
-  e.preventDefault();
-  handlePdf(e.dataTransfer?.files?.[0]);
-});
 $('#view-resume').addEventListener('change', async e => {
   if (!vault) return;
-  if (e.target.id === 'resumePdfInput') { const f = e.target.files[0]; e.target.value = ''; return handlePdf(f); }
-  if (e.target.dataset.mchk != null && mined) {
-    mined.rows[+e.target.dataset.mchk].checked = e.target.checked;
-    const n = mined.rows.filter(r => r.checked).length, b = $('#r-mined-sync');
-    if (b) { b.disabled = !n; b.textContent = `${vaultEncrypted() ? '🔒 ' : ''}Sync ${n} field${n === 1 ? '' : 's'} to Vault`; }
-    return;
-  }
   if (e.target.id === 'r-provider') {
     const p = e.target.value;
     $('#r-ai-fields').hidden = p === 'none';
@@ -2377,27 +2550,14 @@ $('#view-resume').addEventListener('click', async e => {
     baseUrl: $('#r-base').value.trim(), redact: $('#r-redact').checked });
   try {
     if (act === 'copymaster') copyText(vault.resume.master, 'Master resume copied');
-    else if (act === 'savepdf' && pdfDraft) {
-      const text = ($('#r-pdf-preview')?.value || pdfDraft.text).trim() + '\n';
-      if (text.length < 200) throw new Error('That text is too short to be a resume');
-      if (!/YOUR_SURNAME|REPLACE:/.test(vault.resume.master) && !confirm('Replace your current master resume with the PDF text?')) return;
-      vault.resume.master = text;
-      vault.resume.updated = new Date().toISOString();
-      vault.resume.source = { type: 'pdf', name: pdfDraft.name, pages: pdfDraft.pages, words: (text.match(/\S+/g) || []).length, at: pdfDraft.at };
-      await vaultSave();                       // encrypts with AES-256-GCM when a passphrase is set
+    else if (act === 'gotoimport') {
+      showTab('vault');
+      $('#vaultPdfInput')?.click();             // same tap = user gesture, so the file picker may open
+    } else if (act === 'minemaster') {
+      if (isSampleResume(vault.resume.master)) throw new Error('This is still the sample resume. Import your PDF or paste your resume first.');
       pdfDraft = null;
-      renderResume();
-      toast(vaultEncrypted() ? 'Saved to vault (AES-256 encrypted)' : 'Saved, but the vault is NOT encrypted: set a passphrase in Vault');
-    } else if (act === 'discardpdf') { pdfDraft = null; pdfError = ''; mined = null; renderResume(); }
-    else if (act === 'minemaster') {
-      if (/YOUR_SURNAME|REPLACE:/.test(vault.resume.master)) throw new Error('This is still the sample resume. Upload or paste yours first.');
-      mined = mineFields(mineResume(vault.resume.master), 'master'); renderResume();
-      $('#r-mined')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    } else if (act === 'minedclose') { mined = null; renderResume(); }
-    else if (act === 'minedsync') {
-      const n = await syncMinedToVault();
-      mined = null; renderResume();
-      toast(!n ? 'Nothing selected' : vaultEncrypted() ? `${n} fields saved to vault (AES-256 encrypted)` : `${n} fields saved, but the vault is NOT encrypted`);
+      mined = mineFields(mineResume(vault.resume.master), 'master');
+      openImportSheet();
     }
     else if (act === 'saveai') { vault.ai = readAi(); await vaultSave(); status.textContent = 'Saved.'; status.className = 'text-xs text-emerald-600'; }
     else if (act === 'testai') {
