@@ -150,11 +150,17 @@ served from `mobile_app/vendor/pdfjs/` (no CDN). Check the preview (`## ` headin
   in Settings if you want.
 
 **Full job details:** each run now deep-fetches the job page or official notice PDF. Up to 18 jobs per run, including
-older jobs without details. When a link is blocked or is a Google News redirect, it searches for the notice:
-- With no setup it uses DuckDuckGo's HTML page. It often refuses cloud servers, so expect some misses.
-- More reliable: add a **Brave Search API** key as the repo secret `BRAVE_API_KEY`, and add it to the
-  "Scrape, filter, notify" step's `env:` in `scraper.yml`. Check Brave's current free-tier terms first.
+older jobs without details. When a link is blocked or empty (most Google News links), and the job still lacks its
+deadline, eligibility or vacancy count, it looks the notice up with **Brave Search**:
+- **Optional secret `BRAVE_SEARCH_API_KEY`.** Get a key from Brave's Search API dashboard and check the
+  current free-tier terms there. Without the secret the lookup is skipped; the run never fails because of it.
+- At most 6 lookups per run, about 1 per second. A quota/rate-limit (HTTP 402/429) or bad-key (401/403)
+  response switches search off for the rest of that run. The run summary shows "Search fallback: …".
 - A search result is only used if it names the same organisation and most of the headline's words.
+
+**Push alerts for ★ jobs:** after adding `WEB_PUSH_SUBSCRIPTIONS`, go to Actions → JobRadar scraper →
+**Run workflow**, tick **test_notify**, and run it. A test notification should reach your phone, and the run summary
+says "Notification test: Web Push: sent to 1/1 device(s)". Every later run summary has a "Notifications: …" line.
 
 **Tailoring:**
 - The ATS score is a transparent estimate, not what Workday or Taleo compute.
