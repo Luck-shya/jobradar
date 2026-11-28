@@ -1196,22 +1196,26 @@ OFFICER_GROUPS = [
 
 
 def officer_group_key(title: str) -> str | None:
+    """Entry name only. Headlines write the cycle as "1 2027", "01/2027", "2026-27" or not at all, so a year in the
+    key split one notification into several. Two cycles of the same entry are ~6 months apart, and the feed only
+    holds the last few weeks, so the entry name alone is a safe key."""
     t = clean_text(title).lower()
     for name, pat in OFFICER_GROUPS:
         if re.search(pat, t):
-            years = re.findall(r"\b20(\d\d)\b", t)
-            return f"{name}:{max(years) if years else '?'}"
+            return name
     return None
 
 
 def feed_duplicate_ids(jobs: list[dict]) -> set:
     """IDs of news items that repeat an earlier news item (oldest copy is kept)."""
     dups, seen, groups = set(), [], set()
-    for j in sorted(jobs, key=lambda x: x.get("first_seen", "")):
+    # Officer entries: keep the copy that has a deadline / official link, else the oldest.
+    rank = lambda x: (x.get("category") != "defence_officer", not x.get("deadline"), not x.get("official_url"), x.get("first_seen", ""))
+    for j in sorted(jobs, key=rank):
         if not j.get("is_news"):
             continue
         key = officer_group_key(j.get("title", "")) if j.get("category") == "defence_officer" else None
-        if key and not key.endswith(":?"):
+        if key:
             if key in groups:
                 dups.add(j.get("id"))
                 continue
