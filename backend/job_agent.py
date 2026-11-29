@@ -1554,12 +1554,14 @@ def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) 
     today = date.today()
     expired_before = (today - timedelta(days=FEED_EXPIRED_GRACE_DAYS)).isoformat()
     stale_before = (today - timedelta(days=FEED_MAX_AGE_DAYS)).isoformat()
+    # portal listings fill up fast and rarely carry a deadline: keep them for the post-age window only
+    portal_stale = (today - timedelta(days=int(cfg.get("max_post_age_days", 21)))).isoformat()
     by_id = {j.get("id"): j for j in old if isinstance(j, dict) and j.get("id")}
     by_id.update({j["id"]: j for j in new})
     keep, dropped = [], 0
     for j in by_id.values():
         alive = ((j.get("deadline") and j["deadline"] >= expired_before)
-                 or (not j.get("deadline") and j.get("first_seen", "") >= stale_before))
+                 or (not j.get("deadline") and j.get("first_seen", "") >= (portal_stale if j.get("portal") else stale_before)))
         # re-apply today's title rules, so filter fixes also clean jobs already in the feed
         if alive and not title_rules(j.get("title", ""), j.get("sector", ""), j.get("summary", ""), cfg)[0]:
             # recomputed every run so editing priority_keywords re-ranks the existing feed too
@@ -1591,6 +1593,10 @@ def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) 
         if j.get("id") in also:
             j["also_on"] = sorted(set(j.get("also_on", []) + also[j["id"]]))
     keep.sort(key=lambda j: j.get("first_seen", ""), reverse=True)
+    if len(keep) > FEED_MAX_JOBS:            # never let portal volume push govt/defence notices out of the feed
+        own = [j for j in keep if not j.get("portal")]
+        keep = own + [j for j in keep if j.get("portal")][:max(0, FEED_MAX_JOBS - len(own))]
+        keep.sort(key=lambda j: j.get("first_seen", ""), reverse=True)
     public_cfg = {k: cfg.get(k) for k in sorted(LIST_KEYS | set(INT_KEYS) | BOOL_MAP_KEYS | BOOL_KEYS) if k in cfg}
     return {"version": 2, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "sources": status,
             "config": public_cfg, "jobs": keep[:FEED_MAX_JOBS]}
