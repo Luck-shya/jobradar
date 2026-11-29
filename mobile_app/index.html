@@ -45,6 +45,7 @@
     <input id="job-search" type="search" hidden placeholder="Search title or organisation" autocomplete="off"
       class="mb-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900">
     <div id="job-chips" class="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4"></div>
+    <div id="fresh-menu" hidden role="radiogroup" aria-label="Freshness" class="no-scrollbar -mx-4 mt-1.5 flex gap-1 overflow-x-auto px-4"></div>
   </div>
   <div id="update-banner" hidden class="bg-indigo-600 px-4 py-1 text-center text-xs text-white">
     New version ready · <button id="btn-update" class="font-semibold underline">Reload</button>
@@ -136,6 +137,13 @@
   </div>
 </nav>
 
+<!-- Undo snackbar: stays 5 s, one pending action at a time. visibility:hidden when idle so it never catches taps. -->
+<div id="snack" role="status" aria-live="polite" class="pointer-events-none fixed inset-x-0 z-30 flex justify-center px-4 opacity-0 transition-opacity duration-200" style="bottom: calc(5rem + env(safe-area-inset-bottom)); visibility: hidden;">
+  <div class="pointer-events-auto flex min-w-0 max-w-full items-center gap-2 rounded-full bg-slate-900 py-1 pl-4 pr-1 text-sm text-white shadow-lg dark:bg-white dark:text-slate-900">
+    <span id="snack-msg" class="min-w-0 truncate"></span>
+    <button id="snack-undo" class="shrink-0 rounded-full px-3 py-1.5 font-semibold text-indigo-300 active:bg-white/10 dark:text-indigo-700 dark:active:bg-slate-100">Undo</button>
+  </div>
+</div>
 <div id="toast" class="pointer-events-none fixed inset-x-0 z-30 flex justify-center px-4 opacity-0 transition-opacity duration-200" style="bottom: calc(5rem + env(safe-area-inset-bottom));">
   <div id="toast-msg" class="rounded-full bg-slate-900 px-4 py-2 text-sm text-white shadow-lg dark:bg-white dark:text-slate-900"></div>
 </div>
@@ -147,7 +155,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.4.2';
+const APP_VERSION = '2.4.3';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -170,6 +178,7 @@ const store = {
 
 let toastTimer;
 function toast(msg) {
+  if (typeof hideSnack === 'function' && $('#snack').style.visibility === 'visible') hideSnack();
   $('#toast-msg').textContent = msg;
   $('#toast').style.opacity = '1';
   clearTimeout(toastTimer);
@@ -280,11 +289,14 @@ let jobStatus = store.get(K.status, {});           // id -> {saved, applied, hid
 let feed = null, feedError = '', feedFromCache = false, loading = false;
 let prevSeen = store.get(K.lastSeen, '');
 let chip = 'all', query = '';
+const FRESH_OPTS = [['', 'Any time'], ['1', '24h'], ['3', '3d'], ['7', '7d'], ['14', '14d'], ['30', '30d']];
+let freshOpen = false, showUndated = false;      // showUndated: this session only
 let fitStamp = 0, jdLoading = false;               // fitStamp changes whenever the vault (resume, prefs) changes
 const fitCache = new Map();
 let currentTab = 'jobs';
 
 const saveSettings = () => store.set(K.settings, settings);
+if (!FRESH_OPTS.some(([v]) => v === settings.fresh)) settings.fresh = '';
 const cfg = key => settings.overrides[key] ?? feed?.config?.[key] ?? FALLBACK_CFG[key];
 const sourceList = () => (feed?.sources?.length ? feed.sources : DEFAULT_SOURCES);
 
@@ -356,15 +368,25 @@ const isHigh = j => (j.priority || (j.sector === 'Private' || jobCat(j) === 'def
 
 const CHIP_LABELS = { all: 'All', private: 'Private SDE', govt: 'Govt Tech', defence: 'Defence Officers', saved: 'Saved', applied: 'Applied' };
 
-function visibleJobs(which = chip) {
+/* Posting date in ms, or null when the listing has none (or it doesn't parse). Date-only values count to the end
+   of that day, so "24h" includes yesterday's posts. first_seen is NOT used: it is when JobRadar found the job,
+   and a listing found today can be weeks old. */
+function postedTime(j) {
+  const v = String(j.posted || '').trim();
+  if (!v) return null;
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(v) ? Date.parse(v + 'T23:59:59') : Date.parse(v);
+  return Number.isFinite(t) && t <= Date.now() + 864e5 ? t : null;
+}
+const freshCutoff = () => settings.fresh ? Date.now() - +settings.fresh * 864e5 : null;
+
+function visibleJobs(which = chip, opts = {}) {
   if (!feed) return [];
   const excl = cfg('exclude_title_keywords'), noise = cfg('non_target_post_keywords');
   const officer = cfg('officer_entry_keywords') || [];
   const srcOn = cfg('sources_enabled') || {}, secOn = cfg('sectors_enabled') || {};
   const today = todayISO();
   const q = query.toLowerCase();
-  const days = +(vault?.prefs?.days || 0);
-  const searchCutoff = days ? new Date(Date.now() - days * 864e5).toISOString() : '';
+  const cutoff = freshCutoff(), keepUndated = opts.undated ?? showUndated;
   const list = feed.jobs.filter(j => {
     const st = jobStatus[j.id] || {};
     const roles = j.sector === 'Private' ? (cfg('private_role_keywords') || cfg('role_keywords')) : [...cfg('role_keywords'), ...officer];
@@ -378,7 +400,10 @@ function visibleJobs(which = chip) {
     if (which === 'defence' && cat !== 'defence_officer') return false;
     if (q && !(j.title + ' ' + j.org + ' ' + companyName(j)).toLowerCase().includes(q)) return false;
     if (which === 'saved' || which === 'applied') return true;     // never hide your own picks
-    if (searchCutoff && String(j.first_seen) < searchCutoff) return false;   // Preferences: active search window
+    if (cutoff) {                                          // freshness pill (saved/applied/hidden are exempt above)
+      const t = postedTime(j);
+      if (t == null ? !keepUndated : t < cutoff) return false;
+    }
     if (secOn[j.sector] === false || srcOn[j.source_id] === false) return false;
     if (settings.hideExpired && j.deadline && j.deadline < today) return false;
     const t = normQuotes(j.title).toLowerCase();
@@ -601,7 +626,17 @@ function renderJobs() {
   ensureJDForFit();
   const counts = {};
   for (const c of [...Object.keys(labels), 'hidden']) counts[c] = visibleJobs(c).length;
-  $('#job-chips').innerHTML = Object.entries(labels).map(([c, label]) => `
+  const freshLabel = FRESH_OPTS.find(([v]) => v === settings.fresh)[1];
+  const freshPill = `<button data-fresh-toggle aria-expanded="${freshOpen}" aria-controls="fresh-menu" title="Freshness: when the job was posted"
+      class="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium ${settings.fresh
+        ? 'border-indigo-600 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200'
+        : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}">⏱ ${freshLabel} ▾</button>`;
+  const fm = $('#fresh-menu');
+  fm.hidden = !freshOpen;
+  fm.innerHTML = freshOpen ? FRESH_OPTS.map(([v, l]) => `<button role="radio" aria-checked="${settings.fresh === v}" data-fresh="${v}"
+      class="shrink-0 rounded-full border px-2.5 py-1 text-xs ${settings.fresh === v ? 'border-indigo-600 bg-indigo-600 text-white'
+        : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}">${v ? 'Last ' + l : l}</button>`).join('') : '';
+  $('#job-chips').innerHTML = freshPill + Object.entries(labels).map(([c, label]) => `
     <button data-chip="${c}" class="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium ${chip === c
       ? 'border-indigo-600 bg-indigo-600 text-white'
       : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}">
@@ -626,16 +661,55 @@ function renderJobs() {
   }
 
   const list = visibleJobs();
+  const undated = settings.fresh && chip !== 'saved' && chip !== 'applied' && chip !== 'hidden'
+    ? visibleJobs(chip, { undated: true }).length - visibleJobs(chip, { undated: false }).length : 0;
+  const undatedNote = !undated ? '' : `<li class="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+      ${showUndated ? `Showing ${undated} listing${undated > 1 ? 's' : ''} with no posting date.` : `${undated} listing${undated > 1 ? 's have' : ' has'} no posting date and ${undated > 1 ? 'are' : 'is'} hidden in this window.`}
+      <button data-undated class="font-semibold text-indigo-700 underline dark:text-indigo-300">${showUndated ? 'Hide them' : 'Show them'}</button></li>`;
   const hiddenLink = feed && chip !== 'hidden' && counts.hidden
     ? `<li class="pt-1 text-center"><button data-chip-link="hidden" class="text-xs text-slate-500 underline">Show hidden (${counts.hidden})</button></li>` : '';
-  $('#job-list').innerHTML = (list.length ? list.map(jobCard).join('') : (feed ? `
+  $('#job-list').innerHTML = undatedNote + (list.length ? list.map(jobCard).join('') : (feed ? `
     <li class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700">
-      ${chip === 'all' && !query ? 'No open matches right now. New ones arrive every 3 hours.' : 'Nothing here.'}
+      ${settings.fresh ? `Nothing posted in the last ${FRESH_OPTS.find(([v]) => v === settings.fresh)[1]}. <button data-fresh="" class="font-semibold text-indigo-700 underline dark:text-indigo-300">Show any time</button>`
+        : chip === 'all' && !query ? 'No open matches right now. New ones arrive every 3 hours.' : 'Nothing here.'}
     </li>` : '')) + hiddenLink;
 
   const unseen = feed ? feed.jobs.filter(j => prevSeen && j.first_seen > prevSeen && !(jobStatus[j.id] || {}).hidden).length : 0;
   document.title = unseen ? `(${unseen}) JobRadar` : 'JobRadar';
   if (navigator.setAppBadge) (unseen ? navigator.setAppBadge(unseen) : navigator.clearAppBadge()).catch(() => {});
+}
+
+/* ---------- undo snackbar ---------- */
+let snackTimer = null, snackUndo = null;
+function showSnack(msg, undo) {
+  const el = $('#snack');
+  $('#snack-msg').textContent = msg;
+  snackUndo = undo;
+  $('#toast').style.opacity = '0';
+  el.style.visibility = 'visible'; el.style.opacity = '1';
+  clearTimeout(snackTimer);
+  snackTimer = setTimeout(hideSnack, 5000);
+}
+function hideSnack() {
+  const el = $('#snack');
+  el.style.opacity = '0'; el.style.visibility = 'hidden';
+  clearTimeout(snackTimer); snackUndo = null;
+}
+$('#snack-undo').addEventListener('click', () => { const u = snackUndo; hideSnack(); if (u) { u(); toast('Undone'); } });
+const STATUS_WORDS = { saved: ['Saved', 'Removed from saved'], applied: ['Marked applied', 'Unmarked applied'], hidden: ['Job hidden', 'Job restored'] };
+// Toggle a status and offer Undo. Undo restores the exact previous value, even if other jobs changed meanwhile.
+function toggleStatus(id, key, after) {
+  const prev = !!(jobStatus[id] || {})[key];
+  setStatus(id, key);
+  after?.();
+  const j = feed?.jobs.find(x => x.id === id);
+  const name = j ? roleName(j).slice(0, 28) : '';
+  showSnack(`${STATUS_WORDS[key][prev ? 1 : 0]}${name ? ': ' + name : ''}`, () => {
+    (jobStatus[id] ||= {})[key] = prev;
+    store.set(K.status, jobStatus);
+    renderJobs();
+    after?.();
+  });
 }
 
 function setStatus(id, key) {
@@ -646,7 +720,13 @@ function setStatus(id, key) {
   renderJobs();
 }
 
+function setFresh(v) {
+  settings.fresh = v; saveSettings(); freshOpen = false; showUndated = false;
+  renderJobs(); window.scrollTo(0, 0);
+}
+$('#fresh-menu').addEventListener('click', e => { const b = e.target.closest('[data-fresh]'); if (b) setFresh(b.dataset.fresh); });
 $('#job-chips').addEventListener('click', e => {
+  if (e.target.closest('[data-fresh-toggle]')) { freshOpen = !freshOpen; renderJobs(); return; }
   const b = e.target.closest('[data-chip]');
   if (b) { chip = b.dataset.chip; renderJobs(); window.scrollTo(0, 0); }
 });
@@ -657,6 +737,9 @@ $('#btn-search').addEventListener('click', () => {
   if (s.hidden) { if (query) { s.value = ''; query = ''; renderJobs(); } } else s.focus();
 });
 $('#job-list').addEventListener('click', e => {
+  if (e.target.closest('[data-undated]')) { showUndated = !showUndated; renderJobs(); return; }
+  const fr = e.target.closest('[data-fresh]');
+  if (fr) { setFresh(fr.dataset.fresh); return; }
   const h = e.target.closest('[data-chip-link]');
   if (h) { chip = h.dataset.chipLink; renderJobs(); window.scrollTo(0, 0); return; }
   const b = e.target.closest('[data-act]');
@@ -670,9 +753,9 @@ $('#job-list').addEventListener('click', e => {
   if (act === 'guide') { const j = feed.jobs.find(x => x.id === id); if (j) openGuide(j); return; }
   if (act === 'prep') { const j = feed.jobs.find(x => x.id === id); if (j) openPrep(j); return; }
   if (act === 'more') { const m = $(`[data-more="${CSS.escape(id)}"]`); if (m) { m.classList.toggle('hidden'); m.classList.toggle('flex'); } return; }
-  if (act === 'save') setStatus(id, 'saved');
-  if (act === 'applied') setStatus(id, 'applied');
-  if (act === 'hide') { setStatus(id, 'hidden'); toast((jobStatus[id] || {}).hidden ? 'Hidden' : 'Restored'); }
+  if (act === 'save') toggleStatus(id, 'saved');
+  if (act === 'applied') toggleStatus(id, 'applied');
+  if (act === 'hide') toggleStatus(id, 'hidden');
   if (act === 'copylink') { const j = feed.jobs.find(x => x.id === id); if (j) copyText(j.url, 'Link copied'); }
   if (act === 'tailor') { const j = feed.jobs.find(x => x.id === id); if (j) openTailor(j); }
 });
@@ -883,7 +966,10 @@ $('#panel-body').addEventListener('click', async e => {
     return;
   }
   const g = e.target.closest('[data-gaction]');
-  if (g && g.dataset.gaction === 'applied') { setStatus(j.id, 'applied'); $('#panel-body').innerHTML = guideHTML(j); return; }
+  if (g && g.dataset.gaction === 'applied') {
+    toggleStatus(j.id, 'applied', () => { if (panelJob === j && !$('#panel-sheet').hidden) $('#panel-body').innerHTML = guideHTML(j); });
+    return;
+  }
   const pa = e.target.closest('[data-paction]');
   if (pa && pa.dataset.paction === 'prepprompt') {
     const jd = (jdCache && jdCache[j.id]) || j.snippet || j.summary || '';
@@ -1021,12 +1107,21 @@ async function decryptJSON(enc, key) {
 }
 
 const vaultEncrypted = () => !!store.get(K.vaultEnc, null);
+function migrateSearchWindow() {
+  const d = String(vault?.prefs?.days || '');
+  if (d && !settings.freshMigrated) {
+    if (!settings.fresh && FRESH_OPTS.some(([v]) => v === d)) settings.fresh = d;
+    settings.freshMigrated = true; saveSettings();
+  }
+}
 function vaultInit() {
   if (vaultEncrypted()) { vault = null; return; }
   vault = upgradeVault(store.get(K.vault, null)) || freshVault();
+  migrateSearchWindow();
 }
 async function vaultSave() {
   if (!vault) return;
+  migrateSearchWindow();
   fitStamp++;                                        // resume / prefs may have changed: re-score the feed
   if (vaultKey) {
     store.set(K.vaultEnc, await encryptJSON(vault, vaultKey, vaultSalt));
@@ -1040,6 +1135,7 @@ async function vaultUnlock(pass) {
   const key = await deriveKey(pass, unb64(enc.salt));
   try { vault = upgradeVault(await decryptJSON(enc, key)); } catch { throw new Error('Wrong passphrase'); }
   vaultKey = key; vaultSalt = enc.salt;
+  migrateSearchWindow();
 }
 async function vaultSetPassphrase(pass) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -1223,7 +1319,7 @@ function prefsHTML() {
       <p class="mt-1 text-xs ${sum.sample ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500'}">${sum.sample ? 'Still built from sample data: import your resume PDF above.' : 'Built only from your vault and resume; updates as they change.'}</p>
 
       <h2 class="mt-5 font-semibold">Preferences</h2>
-      <p class="text-xs text-slate-500">Used for the Fit score on each job and the ★ Top fit list (75%+). Nothing here hides jobs except the search window.</p>
+      <p class="text-xs text-slate-500">Used for the Fit score on each job and the ★ Top fit list (75%+). Nothing here hides jobs; for freshness use the ⏱ pill on the Jobs tab.</p>
       <div class="mt-3 grid gap-3 sm:grid-cols-2">
         <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 sm:col-span-2">Target roles (comma-separated)
           <input data-pf="roles" value="${esc(pf.roles)}" placeholder="SDE 1, Backend Developer" class="${cls}"></label>
@@ -1236,9 +1332,6 @@ function prefsHTML() {
           <input data-pf="locations" value="${esc(pf.locations)}" placeholder="Bengaluru, Hyderabad, Remote" class="${cls}"></label>
         <label class="block text-xs font-medium text-slate-600 dark:text-slate-300">Minimum pay (₹ LPA)
           <input data-pf="minLpa" type="number" min="0" max="99" step="0.5" inputmode="decimal" value="${esc(pf.minLpa)}" placeholder="e.g. 6" class="${cls}"></label>
-        <label class="block text-xs font-medium text-slate-600 dark:text-slate-300">Active search window
-          <select data-pf="days" class="${cls}">${[['', 'Any time'], ['7', 'Last 7 days'], ['14', 'Last 14 days'], ['30', 'Last 30 days']].map(([v, l]) =>
-            `<option value="${v}" ${String(pf.days) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="block text-xs font-medium text-slate-600 dark:text-slate-300">Short-term goal
           <select data-pf="shortGoal" class="${cls}"><option value="">Choose…</option>${SHORT_GOALS.map(g => `<option ${pf.shortGoal === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
         <label class="block text-xs font-medium text-slate-600 dark:text-slate-300 sm:col-span-2">Long-term goal
