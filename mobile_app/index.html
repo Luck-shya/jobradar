@@ -147,7 +147,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.4.2';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -225,7 +225,11 @@ const DEFAULT_SOURCES = [
   { id: 'news_psu_get', name: 'News: PSU Engineer Trainee', sector: 'Govt' },
   { id: 'news_defence', name: 'News: Defence R&D / DPSU', sector: 'Govt' },
   { id: 'ats_boards', name: 'Company career boards (Greenhouse/Lever)', sector: 'Private' },
-  { id: 'linkedin', name: 'LinkedIn (guest search)', sector: 'Private' }
+  { id: 'linkedin', name: 'LinkedIn (guest search)', sector: 'Private' },
+  { id: 'portal_naukri', name: 'Naukri (via Google News)', sector: 'Private' },
+  { id: 'portal_instahyre', name: 'Instahyre', sector: 'Private' },
+  { id: 'portal_hirist', name: 'Hirist (via Google News)', sector: 'Private' },
+  { id: 'portal_foundit', name: 'foundit (via Google News)', sector: 'Private' }
 ];
 const FALLBACK_CFG = {
   max_experience_years: 2,
@@ -533,7 +537,7 @@ function jobCard(j) {
   const st = jobStatus[j.id] || {};
   const isNew = prevSeen && j.first_seen > prevSeen;
   const applyUrl = j.is_news && j.official_url ? j.official_url : j.url;
-  const applyLabel = j.is_news && !j.official_url ? 'Read notice' : 'Apply';
+  const applyLabel = j.is_news && !j.official_url && !j.portal ? 'Read notice' : 'Apply';
   const det = j.details || {};
   const high = isHigh(j);
   const snippet = j.snippet || (j.summary && !String(j.title).includes(j.summary.slice(0, 40)) ? j.summary : '');
@@ -547,7 +551,8 @@ function jobCard(j) {
     det.pay ? pill(det.pay.label, 'mute', det.pay.basis === 'basic' ? 'Basic pay from the notice; gross pay is higher' : 'Pay stated in the listing') : '',
     isNew ? '<span class="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">NEW</span>' : ''
   ].filter(Boolean).join('');
-  const meta = [j.source, j.posted ? 'posted ' + j.posted : '', j.is_news && !j.official_url ? 'apply link is in the article' : '']
+  const meta = [j.source, j.also_on?.length ? `also on ${j.also_on.join(', ')}` : '', j.posted ? 'posted ' + j.posted : '',
+    j.is_news && !j.official_url && !j.portal ? 'apply link is in the article' : '']
     .filter(Boolean).join(' · ');
   return `
   <li id="job-${esc(j.id)}" class="rounded-xl border bg-white p-3 shadow-sm dark:bg-slate-900 ${high ? 'border-slate-200 dark:border-slate-800' : 'border-slate-200/70 opacity-85 dark:border-slate-800/70'}">
