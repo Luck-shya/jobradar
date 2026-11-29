@@ -2137,16 +2137,24 @@ function resumeIndex(res, f) {
   if (res) resumeIndexMemo.set(res, out);
   return out;
 }
+// JD-only work (skill regexes, word list) doesn't change when the vault does: keep it across re-scores.
+const jdIndexMemo = new Map();
+function jdIndex(jd) {
+  let x = jdIndexMemo.get(jd);
+  if (!x) {
+    x = { skills: findSkills(jd), words: (jd.toLowerCase().match(/[a-z][a-z+#.-]{3,}/g) || []).map(w => w.replace(/[.-]+$/, '')).filter(w => !STOPWORDS.has(w)) };
+    if (jdIndexMemo.size >= 800) jdIndexMemo.clear();
+    jdIndexMemo.set(jd, x);
+  }
+  return x;
+}
 function analyzeJob(jd, f, res = vault.resume) {
-  const idx = resumeIndex(res, f), attested = idx.attested;
-  const jdSkills = findSkills(jd), resSkills = idx.skills;
+  const idx = resumeIndex(res, f), attested = idx.attested, ji = jdIndex(jd);
+  const jdSkills = new Set(ji.skills), resSkills = idx.skills;          // copy: callers may keep/modify it
   const matched = [...jdSkills].filter(s => resSkills.has(s)), missing = [...jdSkills].filter(s => !resSkills.has(s));
   const resWords = idx.words;
   const freq = {};
-  for (const w of jd.toLowerCase().match(/[a-z][a-z+#.-]{3,}/g) || []) {
-    const word = w.replace(/[.-]+$/, '');
-    if (!STOPWORDS.has(word) && !resWords.has(word)) freq[word] = (freq[word] || 0) + 1;
-  }
+  for (const word of ji.words) if (!resWords.has(word)) freq[word] = (freq[word] || 0) + 1;
   const terms = Object.entries(freq).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([w]) => w);
   return { jdSkills, matched, missing, terms, attested: new Set(attested), checks: eligibilityChecks(jd, f),
            score: jdSkills.size ? Math.round(100 * matched.length / jdSkills.size) : null };
