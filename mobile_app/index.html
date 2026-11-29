@@ -155,7 +155,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.4.5';
+const APP_VERSION = '2.4.6';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -314,7 +314,7 @@ let prevSeen = store.get(K.lastSeen, '');
 let chip = 'all', query = '';
 const FRESH_OPTS = [['', 'Any time'], ['1', '24h'], ['3', '3d'], ['7', '7d'], ['14', '14d'], ['30', '30d']];
 let freshOpen = false, showUndated = false;      // showUndated: this session only
-let fitStamp = 0, jdLoading = false;               // fitStamp changes whenever the vault (resume, prefs) changes
+let fitStamp = 0, jdLoading = false, jobsRenderedStamp = -1;               // fitStamp changes whenever the vault (resume, prefs) changes
 const fitCache = new Map();
 let currentTab = 'jobs';
 
@@ -462,16 +462,39 @@ function visibleJobs(which = chip, opts = {}) {
    computed on the backend without publishing them. Weights: skills in the JD 60, eligibility 25, preferences 15;
    with no JD text the skills part is left out (not counted as zero) and the card says so. */
 const splitList = v => String(v || '').split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
-let factsMemo = { stamp: -1, f: null };
+let factsMemo = { stamp: -1, f: null }, fitCacheStamp = -1;
+/* Which resume profile scores this job (2.4.6). Order: the profile you picked for this job in Tailor/Prep, then the
+   profile marked default for the job's sector, then the active profile. Resolved on the phone; nothing leaves it. */
+let sectorDefaults = { stamp: -1 };
+function profileIdForJob(j) {
+  const r = vault?.resumes;
+  if (!r) return null;
+  const pick = vault.jobProfile?.[j.id];
+  return pick && r[pick] ? pick : autoProfileId(j);
+}
+function autoProfileId(j) {                            // sector default, else the active profile
+  const r = vault?.resumes;
+  if (!r) return null;
+  if (sectorDefaults.stamp !== fitStamp) {                // one pass over profiles per vault change, not per card
+    sectorDefaults = { stamp: fitStamp };
+    for (const p of Object.values(r)) if (p.use && !sectorDefaults[p.use]) sectorDefaults[p.use] = p.id;
+  }
+  const def = sectorDefaults[jobCat(j) === 'private_sde' ? 'private' : 'govt'];
+  if (def && r[def]) return def;
+  return r[vault.resumeId] ? vault.resumeId : Object.keys(r)[0];
+}
 function fitFor(j) {
   if (!vault) return null;
-  const key = `${j.id}|${fitStamp}|${jdCache ? 1 : 0}`;
+  if (fitCacheStamp !== fitStamp) { fitCache.clear(); fitCacheStamp = fitStamp; }   // old generations never pile up
+  const pid = profileIdForJob(j) || '';
+  const key = `${j.id}|${pid}|${jdCache ? 1 : 0}`;
   if (fitCache.has(key)) return fitCache.get(key);
   if (factsMemo.stamp !== fitStamp) factsMemo = { stamp: fitStamp, f: profileFacts() };
   const f = factsMemo.f, prefs = vault.prefs || defaultPrefs();
   const jdText = (jdCache && jdCache[j.id]) || '';
   const text = jdText || [j.title, j.snippet || j.summary || '', j.details?.qualification || ''].join('\n');
-  const a = analyzeJob(text, f);
+  const prof = vault.resumes?.[pid] || vault.resume;
+  const a = analyzeJob(text, f, prof);
   const parts = [];
   const skill = a.jdSkills.size ? a.matched.length / a.jdSkills.size : null;
   if (skill != null) parts.push([60, skill]);
@@ -501,7 +524,7 @@ function fitFor(j) {
   if (gaps.some(g => g.label === 'Experience' || g.label === 'Degree')) score = Math.min(score, 40);
   if (skill == null) score = Math.min(score, 70);    // no skills to compare: stays out of ★ Top fit (75%+)
   const out = { score, matched: a.matched, missing: a.missing, gaps: gaps.map(g => g.label), skillKnown: skill != null,
-    hasJD: !!jdText, sectorOff: secOn === false, payNote };
+    hasJD: !!jdText, sectorOff: secOn === false, payNote, profileName: prof?.name || '' };
   fitCache.set(key, out);
   return out;
 }
@@ -518,6 +541,7 @@ function fitLine(j) {
     ft.hasJD && !ft.skillKnown ? '<span class="text-slate-400">no skills listed; eligibility and preferences only</span>' : '',
     ft.sectorOff ? '<span class="text-slate-400">sector not in your preferences</span>' : '',
     ft.payNote ? `<span class="text-slate-400">${esc(ft.payNote)}</span>` : '',
+    ft.profileName && profileList().length > 1 ? `<span class="text-slate-400">vs ${esc(ft.profileName)}</span>` : '',
   ].filter(Boolean).join(' • ');
   return `<p class="mt-1.5 text-[11px] leading-snug"><span class="rounded-md px-1.5 py-0.5 font-semibold ${tone}">${ft.score}% Fit</span>${bits ? ' • ' + bits : ''}</p>`;
 }
@@ -676,6 +700,7 @@ function renderJobs() {
   }
   if (currentTab === 'jobs') $('#hdr-title').textContent = 'Jobs';
 
+  jobsRenderedStamp = fitStamp;
   const labels = vault ? { fit: '★ Top fit', ...CHIP_LABELS } : CHIP_LABELS;
   if (!(chip in labels) && chip !== 'hidden' && chip !== 'closed') chip = 'all';
   ensureJDForFit();
@@ -934,7 +959,7 @@ function openPanel(kicker, title, html) {
 }
 function closePanel() {
   $('#panel-sheet').hidden = true; document.body.style.overflow = ''; panelJob = null; trackerJob = null;
-  restoreBaseline();
+  restoreBaseline(); refreshJobsIfStale();
   $('#panel-body').innerHTML = '';                   // don't leave a decrypted note in the DOM after closing
 }
 $('#panel-close').addEventListener('click', closePanel);
@@ -1094,9 +1119,9 @@ function prepHTML(j, jdText) {
   for (const s of skills) (groups[skillCategory(s)] ||= []).push(s);
   const qs = pickQuestions(skills, cat);
   const sectorName = { private_sde: 'SDE strategy', govt_tech: 'Govt tech strategy', defence_officer: 'Defence officer strategy' }[cat];
-  const picker = vault ? baselinePicker('data-baseline="prep"') : '';
+  const picker = vault ? baselinePicker('data-baseline="prep"', j) : '';
   return `${picker ? `<div class="rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">${picker}
-      <p class="mt-1 text-[11px] text-slate-500">✓ / revise marks compare this job with the chosen profile.</p></div>` : ''}
+      <p class="mt-1 text-[11px] text-slate-500">✓ / revise marks and this job's Fit score use the chosen profile.</p></div>` : ''}
     <section class="rounded-2xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900">
       <h3 class="font-semibold">Key topics from this job</h3>
       ${skills.length ? Object.entries(groups).map(([g, list]) => `<p class="mt-2"><span class="text-xs font-medium uppercase tracking-wide text-slate-500">${esc(g)}</span><br>${list.map(s => {
@@ -1151,8 +1176,11 @@ Give me: 1) a 2-week day-by-day preparation plan, 2) the 10 most likely technica
 });
 $('#panel-body').addEventListener('change', e => {
   if (e.target.dataset?.baseline === 'prep' && panelJob) {
-    useBaseline(e.target.value);
-    $('#panel-body').innerHTML = prepHTML(panelJob, (jdCache && jdCache[panelJob.id]) || '');
+    const j = panelJob;
+    setJobProfile(j.id, e.target.value);
+    vaultSave();                                       // bumps fitStamp synchronously, then encrypts in the background
+    useBaseline(profileIdForJob(j));
+    $('#panel-body').innerHTML = prepHTML(j, (jdCache && jdCache[j.id]) || '');
     return;
   }
   const cb = e.target.closest('[data-gstep]'); const j = panelJob;
@@ -1249,6 +1277,16 @@ function upgradeVault(v) {
   for (const [id, r] of Object.entries(v.resumes)) { r.id = id; r.name ||= 'Resume'; r.master ??= ''; }
   if (!v.resumes[v.resumeId]) v.resumeId = Object.keys(v.resumes)[0];
   if (!Object.values(v.resumes).includes(v.resume)) v.resume = v.resumes[v.resumeId];
+  if (!v.jobProfile) {
+    // 2.4.5 recorded the profile a tailored resume was built from; where that differs from the sector default
+    // it was a manual pick in Tailor, so keep it as this job's profile.
+    v.jobProfile = {};
+    const def = {}; for (const p of Object.values(v.resumes)) if (p.use && !def[p.use]) def[p.use] = p.id;
+    for (const t of Object.values(v.tailored || {})) {
+      const want = def[t.sector === 'Private' ? 'private' : 'govt'] || v.resumeId;
+      if (t.baseline && v.resumes[t.baseline] && t.baseline !== want) v.jobProfile[t.id] = t.baseline;
+    }
+  }
   v.prefs.sectors ??= x.prefs.sectors;
   return v;
 }
@@ -1333,27 +1371,34 @@ function vaultLock() { if (vaultEncrypted()) { vault = null; vaultKey = null; fi
 const MAX_PROFILES = 5;
 const profileList = () => vault?.resumes ? Object.values(vault.resumes) : [];
 const USE_LABEL = { private: 'Private SDE jobs', govt: 'Govt & defence jobs' };
-// Default baseline for a job: the profile marked for its sector, else the active one.
-function baselineFor(j) {
-  const want = jobCat(j) === 'private_sde' ? 'private' : 'govt';
-  return (profileList().find(r => r.use === want) || vault?.resumes?.[vault.resumeId])?.id;
+// Tailor/Prep open on the same profile the feed scored the job with.
+const baselineFor = j => profileIdForJob(j);
+// '' = automatic (sector default). Saved with the vault, so it is encrypted and in backups.
+function setJobProfile(jobId, pid) {
+  vault.jobProfile ||= {};
+  if (pid && vault.resumes[pid]) vault.jobProfile[jobId] = pid; else delete vault.jobProfile[jobId];
 }
 // Point vault.resume at another profile for the open Tailor/Prep sheet (nothing is copied or saved).
 function useBaseline(id) {
   if (!vault?.resumes?.[id] || vault.resume === vault.resumes[id]) return;
-  vault.resume = vault.resumes[id]; fitStamp++;
+  vault.resume = vault.resumes[id];                // feed scores don't depend on vault.resume, so no re-score
 }
 function restoreBaseline() {
   if (!vault?.resumes || vault.resume === vault.resumes[vault.resumeId]) return;
-  vault.resume = vault.resumes[vault.resumeId]; fitStamp++;
-  if (currentTab === 'jobs') renderJobs();
+  vault.resume = vault.resumes[vault.resumeId];
 }
-function baselinePicker(attr) {
+// Re-render the feed only if a score could have changed since it was drawn (a pick in Tailor/Prep, a new default).
+function refreshJobsIfStale() { if (currentTab === 'jobs' && jobsRenderedStamp !== fitStamp) renderJobs(); }
+function baselinePicker(attr, j) {
   const list = profileList();
   if (list.length < 2) return '';
+  const pick = vault.jobProfile?.[j.id];
+  const chosen = pick && vault.resumes[pick] ? pick : '';
+  const auto = vault.resumes[autoProfileId(j)];
   return `<label class="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">Resume profile
-    <select ${attr} class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900">${list.map(r =>
-      `<option value="${esc(r.id)}" ${vault.resume === r ? 'selected' : ''}>${esc(r.name)}${r.use ? ` · ${USE_LABEL[r.use]}` : ''}</option>`).join('')}</select></label>`;
+    <select ${attr} class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900">
+      <option value="" ${chosen ? '' : 'selected'}>Auto · ${esc(auto?.name || 'default')}</option>${list.map(r =>
+      `<option value="${esc(r.id)}" ${chosen === r.id ? 'selected' : ''}>${esc(r.name)}${r.use ? ` · ${USE_LABEL[r.use]}` : ''}</option>`).join('')}</select></label>`;
 }
 
 /* --- application records in the backup (2.4.5) ---
@@ -2079,14 +2124,24 @@ function eligibilityChecks(jdRaw, f) {
   return out;
 }
 
-function analyzeJob(jd, f) {
-  const master = vault.resume?.master || '';
-  const attested = vault.resume?.attested || [];
-  const resumeText = `${master}\n${f.skills}`;
-  const jdSkills = findSkills(jd), resSkills = findSkills(resumeText);
-  attested.forEach(s => resSkills.add(s));      // skills you ticked "I have this" for
+const resumeIndexMemo = new WeakMap();
+function resumeIndex(res, f) {
+  const master = res?.master || '', attested = res?.attested || [], extra = String(f.skills || '');
+  const sig = `${fitStamp}|${master.length}|${attested.join(',')}|${extra}`;
+  const hit = res && resumeIndexMemo.get(res);
+  if (hit && hit.sig === sig && hit.master === master) return hit;
+  const text = `${master}\n${extra}`;
+  const skills = findSkills(text);
+  attested.forEach(s => skills.add(s));         // skills you ticked "I have this" for
+  const out = { sig, master, attested, skills, words: new Set(text.toLowerCase().match(/[a-z][a-z+#.]{2,}/g) || []) };
+  if (res) resumeIndexMemo.set(res, out);
+  return out;
+}
+function analyzeJob(jd, f, res = vault.resume) {
+  const idx = resumeIndex(res, f), attested = idx.attested;
+  const jdSkills = findSkills(jd), resSkills = idx.skills;
   const matched = [...jdSkills].filter(s => resSkills.has(s)), missing = [...jdSkills].filter(s => !resSkills.has(s));
-  const resWords = new Set(resumeText.toLowerCase().match(/[a-z][a-z+#.]{2,}/g) || []);
+  const resWords = idx.words;
   const freq = {};
   for (const w of jd.toLowerCase().match(/[a-z][a-z+#.-]{3,}/g) || []) {
     const word = w.replace(/[.-]+$/, '');
@@ -2521,7 +2576,7 @@ function openTailor(job) {
   if (!history.state?.sheet) history.pushState({ sheet: 1 }, '');
   renderTailor();
 }
-function hideSheet() { $('#sheet').hidden = true; document.body.style.overflow = ''; restoreBaseline(); }
+function hideSheet() { $('#sheet').hidden = true; document.body.style.overflow = ''; restoreBaseline(); refreshJobsIfStale(); }
 let afterSheetClose = null;
 // Close via history so Android's back button and the ← button behave the same; run `then` afterwards.
 function closeSheet(then) {
@@ -2583,10 +2638,7 @@ async function renderTailor() {
   const body = $('#sheet-body');
   if (!vault) return renderUnlock(body, renderTailor, 'Your resume is in the encrypted vault. Unlock to tailor it.');
   upgradeVault(vault);
-  if (!tailorBaseline || !vault.resumes[tailorBaseline]) {
-    const last = vault.tailored[tailorJob.id]?.baseline;           // the profile you used for this job last time
-    tailorBaseline = vault.resumes[last] ? last : baselineFor(tailorJob);
-  }
+  if (!tailorBaseline || !vault.resumes[tailorBaseline]) tailorBaseline = baselineFor(tailorJob);
   useBaseline(tailorBaseline);
   if (!tailorState) {
     body.innerHTML = '<p class="py-8 text-center text-sm text-slate-500">Loading job description…</p>';
@@ -2636,7 +2688,7 @@ async function renderTailor() {
         ${det.vacancies ? `<div><dt class="inline font-semibold">Vacancies: </dt><dd class="inline">${esc(det.vacancies)}</dd></div>` : ''}
         ${det.qualification ? `<div><dt class="inline font-semibold">Qualification: </dt><dd class="inline">${esc(det.qualification)}</dd></div>` : ''}
         ${det.age_limit ? `<div><dt class="inline font-semibold">Age: </dt><dd class="inline">${esc(det.age_limit)}</dd></div>` : ''}</dl>` : ''}
-      ${profileList().length > 1 ? `<div class="mt-2">${baselinePicker('data-baseline="tailor"')}</div>` : ''}
+      ${profileList().length > 1 ? `<div class="mt-2">${baselinePicker('data-baseline="tailor"', tailorJob)}</div>` : ''}
       <p class="mt-2 text-xs text-slate-500">Baseline: ${profileList().length > 1 ? `<b>${esc(vault.resume.name)}</b> · ` : ''}${esc(baseline)} <button data-tact="gotoresume" class="font-medium text-indigo-700 underline dark:text-indigo-300">${profileList().length > 1 ? 'edit' : 'change'}</button></p>
     </section>
 
@@ -2732,7 +2784,8 @@ $('#sheet-body').addEventListener('input', e => {
 $('#sheet-body').addEventListener('change', async e => {
   if (!tailorState) return;
   if (e.target.dataset?.baseline === 'tailor') {        // re-run fact check + tailoring against the chosen profile
-    tailorBaseline = e.target.value; useBaseline(tailorBaseline);
+    setJobProfile(tailorJob.id, e.target.value);       // also scores this job's feed card with it
+    tailorBaseline = profileIdForJob(tailorJob); useBaseline(tailorBaseline);
     const y = $('#sheet').scrollTop;
     runTailorAnalysis(); await saveTailorHistory(); await renderTailor();
     $('#sheet').scrollTop = y;
@@ -3283,7 +3336,7 @@ function renderResume() {
         ${profileList().length > 1 ? '<button data-ract="delprofile" class="rounded-lg border border-slate-200 px-2 py-1 text-red-700 dark:border-slate-700 dark:text-red-300">Delete</button>' : ''}
       </div>
       <p class="mt-1 text-[11px] text-slate-500">${profileList().length > 1
-        ? 'Tailor and Prep start with the profile set as default for the job\'s sector; you can switch inside the sheet. ★ Fit scores in the feed use the profile selected here.'
+        ? 'Each job is scored, tailored and prepped against the profile set as default for its sector (else the one selected here). Pick another inside Tailor or Prep to use it for that job.'
         : 'Add a second profile (e.g. a Govt / Defence version) to pick it as the baseline in Tailor and Prep.'}</p>
       <p class="mt-1 text-xs font-medium ${src?.type === 'pdf' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500'}">Source: ${src?.type === 'pdf'
         ? `PDF “${esc(src.name)}” · ${src.pages} page${src.pages > 1 ? 's' : ''} · ${src.words} words · imported ${esc(timeAgo(src.at))}${src.edited ? ' · edited since' : ''}`
@@ -3678,6 +3731,7 @@ function showTab(tab) {
   $('#btn-refresh').hidden = tab !== 'jobs';
   $('#btn-search').hidden = tab !== 'jobs';
   $('#jobs-bar').hidden = tab !== 'jobs';
+  refreshJobsIfStale();                               // e.g. a sector default changed in the Resume tab
   if (tab === 'vault') renderVault();
   if (tab === 'resume') renderResume();
   if (tab === 'settings') renderSettings();
