@@ -147,6 +147,22 @@ BUILTIN_SOURCES: list[dict] = [
      "location": "India", "experience_filter": "1,2",
      "keywords": ["SDE 1", "Software Engineer fresher", "Junior Software Engineer",
                   "Associate Software Engineer", "Software Development Engineer", "Backend Developer fresher"]},
+    # Indian job portals (after LinkedIn and the company boards, so a richer copy of the same opening is kept).
+    # Naukri, Hirist and foundit job pages are indexed by Google News, and the title carries
+    # role, company, location and experience, so the index is read instead of the portals' own sites (Naukri's
+    # search API needs app headers that imitate its front end and is bot-protected). Instahyre publishes an
+    # unauthenticated JSON search that its robots.txt allows; Google News is its fallback.
+    {"id": "portal_naukri", "name": "Naukri (via Google News)", "type": "portal_rss", "portal": "Naukri", "sector": "Private",
+     "org": "", "url": gnews('site:naukri.com ("Software Engineer" OR "Software Developer" OR "SDE" OR "Backend Developer" '
+                             'OR "Full Stack Developer" OR "Java Developer" OR "Python Developer") when:14d')},
+    {"id": "portal_instahyre", "name": "Instahyre", "type": "instahyre", "portal": "Instahyre", "sector": "Private", "org": "",
+     "skills": ["Java", "Python", "JavaScript", "Node.js"],
+     "fallback_type": "portal_rss",
+     "fallback_query": 'site:instahyre.com ("Software Engineer" OR "Backend Developer" OR "SDE" OR "Full Stack") when:21d'},
+    {"id": "portal_hirist", "name": "Hirist (via Google News)", "type": "portal_rss", "portal": "Hirist", "sector": "Private",
+     "org": "", "url": gnews('site:hirist.tech ("Software Engineer" OR "SDE" OR "Backend" OR "Full Stack") when:14d')},
+    {"id": "portal_foundit", "name": "foundit (via Google News)", "type": "portal_rss", "portal": "foundit", "sector": "Private",
+     "org": "", "url": gnews('site:foundit.in ("Software Engineer" OR "Software Developer" OR "SDE") when:14d')},
 ]
 
 HOST_ORGS = {"isro.gov.in": "ISRO", "drdo.gov.in": "DRDO", "rac.gov.in": "DRDO (RAC)", "bel-india.in": "BEL",
@@ -372,6 +388,7 @@ class Job:
     reason: str = ""
     row_mode: bool = False
     has_detail: bool = True      # False when the only link is the listing page itself
+    portal: str = ""             # Naukri / Instahyre / Hirist / foundit: a job listing, not a news article
     jd: str = ""                 # full description / eligibility text for tailoring
     official_url: str = ""       # official notice/PDF found by deep fetch (may differ from url)
     details: dict | None = None  # parsed notice facts: age_limit, qualification, posts, vacancies, via
@@ -392,7 +409,8 @@ class Job:
                 "degree": self.degree_info, "notes": self.notes, "score": self.score,
                 "is_news": "news.google.com" in self.url, "summary": self.description[:280],
                 "has_jd": bool(self.jd), "official_url": self.official_url, "details": self.details or {},
-                "snippet": make_snippet(self.title, self.jd or self.description), "first_seen": first_seen}
+                "snippet": make_snippet(self.title, self.jd or self.description), "first_seen": first_seen,
+                **({"portal": self.portal} if self.portal else {})}
 
     @classmethod
     def from_feed(cls, d: dict) -> "Job":
@@ -401,7 +419,7 @@ class Job:
                    source=d.get("source", ""), source_id=d.get("source_id", ""), location=d.get("location", ""),
                    posted=d.get("posted", ""), deadline=d.get("deadline", ""), description=d.get("summary", ""),
                    degree_info=d.get("degree", ""), notes=d.get("notes", ""), score=d.get("score", 0), matched=True,
-                   official_url=d.get("official_url", ""), details=d.get("details") or None)
+                   official_url=d.get("official_url", ""), details=d.get("details") or None, portal=d.get("portal", ""))
 
 
 # --------------------------------------------------------------------------- config
@@ -794,7 +812,102 @@ def fetch_ats(src: dict, http: requests.Session, cfg: dict) -> list[Job]:
     return jobs
 
 
-FETCHERS = {"rss": fetch_rss, "html_rows": fetch_html_rows, "linkedin": fetch_linkedin, "ats": fetch_ats}
+# --- Indian job portals -------------------------------------------------------------------------------
+# Govt-owned employers that also hire through portals: their listings belong under Govt Tech.
+GOVT_EMPLOYER_RE = re.compile(r"\b(bharat electronics|\bbel\b|hindustan aeronautics|\bhal\b|bharat dynamics|\bbdl\b|beml|"
+                              r"drdo|isro|bhel|ntpc|ongc|iocl|indian oil|gail|powergrid|power grid|nhpc|sail|"
+                              r"mazagon|garden reach|grse|cochin shipyard|goa shipyard|c-dac|cdac|nielit|ecil|"
+                              r"bsnl|railtel|rites|ircon|npcil|barc)\b", re.I)
+
+
+def parse_portal_title(portal: str, raw: str) -> dict | None:
+    """Split a portal page title into role / company / location / experience. None = not a single job
+    (search or category pages such as 'Software Engineer Jobs In India - 34565 Job Vacancies')."""
+    t = clean_text(raw)
+    t = re.sub(r"\s+-\s+(naukri\.com|instahyre|hirist\.tech|hirist|foundit(\.in)?)\s*$", "", t, flags=re.I)
+    if re.search(r"\bjobs?\s+in\b|\bvacancies\b|\bjobs\s*-\s*\d|\bsalary\b|^page \d+|how to become", t, re.I):
+        return None
+    if portal == "Naukri":
+        parts = [x.strip() for x in t.split(" - ")]
+        if len(parts) >= 4 and (m := re.match(r"^(\d{1,2}) to (\d{1,2}) years? of experience$", parts[-1], re.I)):
+            return {"role": " - ".join(parts[:-3]), "loc": parts[-3], "company": parts[-2],
+                    "exp_min": int(m.group(1)), "exp_max": int(m.group(2))}
+        return None
+    if portal == "Instahyre":
+        if m := re.match(r"^(.+?) job at (.+)$", t, re.I):
+            return {"role": m.group(1).strip(), "company": m.group(2).strip(), "loc": "", "exp_min": None, "exp_max": None}
+        return None
+    if portal == "Hirist":
+        parts = [x.strip() for x in t.split(" - ")]
+        if len(parts) >= 2:
+            return {"role": " - ".join(parts[1:]), "company": parts[0], "loc": "", "exp_min": None, "exp_max": None}
+        return None
+    if portal == "foundit":
+        if m := re.match(r"^(.+?) with (\d{1,2})\s*-\s*(\d{1,2}) years of experience at (.+?) in (.+)$", t, re.I):
+            return {"role": m.group(1).strip(), "company": m.group(4).strip(), "loc": m.group(5).strip(),
+                    "exp_min": int(m.group(2)), "exp_max": int(m.group(3))}
+        return None
+    return None
+
+
+def portal_job(src: dict, p: dict, url: str, posted: str, description: str = "") -> Job:
+    exp = f"{p['exp_min']} to {p['exp_max']} years of experience" if p.get("exp_min") is not None else ""
+    desc = " ".join(filter(None, [description, f"{p['role']} at {p['company']}" + (f", {p['loc']}" if p['loc'] else "") + ".", exp]))
+    govt = bool(GOVT_EMPLOYER_RE.search(p["company"]))
+    return Job(title=p["role"], url=url, org=p["company"], sector="Govt" if govt else "Private",
+               source=src["name"], location=p["loc"], posted=posted, description=desc[:3000], portal=src.get("portal", ""))
+
+
+def fetch_portal_rss(src: dict, http: requests.Session, cfg: dict) -> list[Job]:
+    """Job pages of one portal as indexed by Google News (same feed format as every other news source)."""
+    feed = feedparser.parse(http_get(http, src["url"]).content)
+    if feed.bozo and not feed.entries:
+        raise ValueError(f"unparseable feed: {feed.bozo_exception}")
+    cutoff = date.today() - timedelta(days=int(cfg.get("max_post_age_days", 21)))
+    jobs, skipped = [], 0
+    for e in feed.entries:
+        posted = ""
+        if e.get("published_parsed"):
+            pdate = date(*e.published_parsed[:3])
+            if pdate < cutoff:
+                continue
+            posted = pdate.isoformat()
+        p = parse_portal_title(src.get("portal", ""), e.get("title", ""))
+        if not p:
+            skipped += 1
+            continue
+        jobs.append(portal_job(src, p, e.get("link", ""), posted))
+    log.debug("%s: %d listings, %d search/category pages skipped", src["name"], len(jobs), skipped)
+    return jobs
+
+
+INSTAHYRE_SEARCH = "https://www.instahyre.com/api/v1/job_search"
+
+
+def fetch_instahyre(src: dict, http: requests.Session, cfg: dict) -> list[Job]:
+    """Instahyre's public job search (no login; robots.txt allows it). One request per skill, 'years=0' = freshers.
+    HTTP 429 backs off inside http_get; 403/429/timeouts raise, and the run loop switches to the Google News fallback."""
+    jobs, seen = [], set()
+    for i, skill in enumerate(src.get("skills", [])[:6]):
+        if i:
+            time.sleep(random.uniform(*SOURCE_DELAY_RANGE))
+        data = http_get(http, INSTAHYRE_SEARCH, params={"isLandingPage": "true", "years": "0", "skills": skill},
+                        headers={"Accept": "application/json", "Referer": "https://www.instahyre.com/search-jobs/"}).json()
+        for o in data.get("objects", []):
+            jid = o.get("id")
+            if jid in seen or not o.get("title"):
+                continue
+            seen.add(jid)
+            p = {"role": clean_text(o["title"]), "company": clean_text((o.get("employer") or {}).get("company_name", "")),
+                 "loc": clean_text(o.get("locations") or ""), "exp_min": None, "exp_max": None}
+            kw = clean_text(", ".join(o.get("keywords") or [])) if isinstance(o.get("keywords"), list) else clean_text(str(o.get("keywords") or ""))
+            jobs.append(portal_job(src, p, o.get("public_url") or f"https://www.instahyre.com/job-{jid}/", "",
+                                   f"Skills: {kw}." if kw else ""))
+    return jobs
+
+
+FETCHERS = {"rss": fetch_rss, "html_rows": fetch_html_rows, "linkedin": fetch_linkedin, "ats": fetch_ats,
+            "portal_rss": fetch_portal_rss, "instahyre": fetch_instahyre}
 
 
 def linkedin_job_id(url: str) -> str:
@@ -1266,7 +1379,7 @@ def deep_fetch(job: Job, http: requests.Session, searcher: Searcher) -> str:
 def deep_fetch_jobs(jobs: list[Job], http: requests.Session, searcher: Searcher, budget: int) -> dict:
     """Deep-fetch govt and non-LinkedIn jobs (LinkedIn has its own description API below)."""
     stats = {"ok": 0, "failed": 0, "via": {}}
-    for job in [j for j in jobs if j.matched and "linkedin.com" not in j.url and not j.jd][:budget]:
+    for job in [j for j in jobs if j.matched and "linkedin.com" not in j.url and not j.jd and not j.portal][:budget]:
         via = deep_fetch(job, http, searcher)
         if via:
             stats["ok"] += 1
@@ -1380,8 +1493,8 @@ def feed_duplicate_ids(jobs: list[dict]) -> set:
     # Officer entries: keep the copy that has a deadline / official link, else the oldest.
     rank = lambda x: (x.get("category") != "defence_officer", not x.get("deadline"), not x.get("official_url"), x.get("first_seen", ""))
     for j in sorted(jobs, key=rank):
-        if not j.get("is_news"):
-            continue
+        if not j.get("is_news") or j.get("portal"):
+            continue                       # portal listings: same title at two companies is two jobs
         key = officer_group_key(j.get("title", "")) if j.get("category") == "defence_officer" else None
         if key:
             if key in groups:
@@ -1393,6 +1506,48 @@ def feed_duplicate_ids(jobs: list[dict]) -> set:
         else:
             seen.append(j.get("title", ""))
     return dups
+
+
+_CO_NOISE = re.compile(r"\b(private|pvt|limited|ltd|llp|inc|incorporated|corp|corporation|co|company|technologies|technology|"
+                       r"tech|solutions|services|software|systems|labs|global|india|in|the)\b")
+_ROLE_NOISE = re.compile(r"\(.*?\)|\b(fresher|freshers|remote|hybrid|onsite|on-site|wfo|wfh|immediate joiners?|urgent|"
+                         r"hiring|opening|job|vacancy|india|bangalore|bengaluru|hyderabad|pune|chennai|mumbai|noida|"
+                         r"gurgaon|gurugram|delhi)\b")
+
+
+def norm_company(org: str) -> str:
+    base = re.sub(r"[^a-z0-9 ]", " ", (org or "").lower())
+    core = " ".join(_CO_NOISE.sub(" ", base).split())
+    return core or " ".join(base.split())
+
+
+def role_tokens(title: str) -> set[str]:
+    t = _ROLE_NOISE.sub(" ", (title or "").lower())
+    return {w for w in re.findall(r"[a-z0-9+#]+", t) if w not in {"and", "for", "with", "the", "a", "an", "of", "at"}}
+
+
+def private_duplicate_ids(jobs: list[dict]) -> tuple[set, dict]:
+    """The same opening found on two sources (Naukri + LinkedIn, Instahyre + a company board): same company and
+    nearly the same role words. Keeps the copy with a description, then a non-portal link, then the oldest.
+    Returns (ids to drop, {kept id: [other sources]})."""
+    rank = lambda j: (not j.get("has_jd"), bool(j.get("portal")), j.get("first_seen", ""))
+    by_company: dict[str, list[dict]] = {}
+    for j in jobs:
+        if j.get("sector") == "Private" and j.get("org"):
+            by_company.setdefault(norm_company(j["org"]), []).append(j)
+    drop, also = set(), {}
+    for group in by_company.values():
+        kept: list[dict] = []
+        for j in sorted(group, key=rank):
+            tj = role_tokens(j.get("title", ""))
+            twin = next((k for k in kept if (tk := role_tokens(k.get("title", ""))) and tj
+                         and len(tj & tk) / len(tj | tk) >= 0.75), None)
+            if twin:
+                drop.add(j.get("id"))
+                also.setdefault(twin["id"], []).append(j.get("portal") or j.get("source", "").split(" (")[0])
+            else:
+                kept.append(j)
+    return drop, also
 
 
 def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) -> dict:
@@ -1428,6 +1583,13 @@ def build_feed(old: list[dict], new: list[dict], status: list[dict], cfg: dict) 
     if dups:
         log.info("Removed %d duplicate notices from the feed", len(dups))
         keep = [j for j in keep if j.get("id") not in dups]
+    pdups, also = private_duplicate_ids(keep)
+    if pdups:
+        log.info("Merged %d private listings found on more than one site", len(pdups))
+        keep = [j for j in keep if j.get("id") not in pdups]
+    for j in keep:
+        if j.get("id") in also:
+            j["also_on"] = sorted(set(j.get("also_on", []) + also[j["id"]]))
     keep.sort(key=lambda j: j.get("first_seen", ""), reverse=True)
     public_cfg = {k: cfg.get(k) for k in sorted(LIST_KEYS | set(INT_KEYS) | BOOL_MAP_KEYS | BOOL_KEYS) if k in cfg}
     return {"version": 2, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "sources": status,
@@ -1500,7 +1662,8 @@ def run(args: argparse.Namespace) -> int:
             if src.get("fallback_query") and is_rate_limited(exc):
                 log.warning("%-30s %s - trying Google News fallback", src["name"], short_err(exc))
                 try:
-                    jobs = fetch_rss({**src, "type": "rss", "url": gnews(src["fallback_query"])}, http, cfg)
+                    fb_type = src.get("fallback_type", "rss")
+                    jobs = FETCHERS[fb_type]({**src, "type": fb_type, "url": gnews(src["fallback_query"])}, http, cfg)
                     entry["error"] = f"direct {short_err(exc)}; used Google News fallback"
                 except Exception as exc2:
                     entry.update(ok=False, error=f"{short_err(exc)}; fallback {short_err(exc2)}")
@@ -1517,7 +1680,7 @@ def run(args: argparse.Namespace) -> int:
                 if is_seen(state, job):
                     continue
                 evaluate(job, cfg)
-                if job.matched and "news.google.com" in job.url:
+                if job.matched and "news.google.com" in job.url and not job.portal:
                     dup = next((t for t in recent_news if is_near_duplicate(job.title, t)), None)
                     if dup:
                         job.matched, job.reason = False, f"duplicate of: {dup[:60]}"
@@ -1549,6 +1712,7 @@ def run(args: argparse.Namespace) -> int:
     backfill = [d for d in old_feed if d.get("id") not in dup_ids
                 and not d.get("has_jd") and d.get("backfill_failed", "") <= retry_before
                 and (not d.get("deadline") or d["deadline"] >= todays) and "linkedin.com" not in d.get("url", "")
+                and not d.get("portal")
                 and not title_rules(d.get("title", ""), d.get("sector", ""), d.get("summary", ""), cfg)[0]]
     if budget > 0 and backfill:
         jobs_bf = [Job.from_feed(d) for d in backfill[:budget]]
