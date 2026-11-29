@@ -155,7 +155,7 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.4.4';
+const APP_VERSION = '2.4.5';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -934,6 +934,7 @@ function openPanel(kicker, title, html) {
 }
 function closePanel() {
   $('#panel-sheet').hidden = true; document.body.style.overflow = ''; panelJob = null; trackerJob = null;
+  restoreBaseline();
   $('#panel-body').innerHTML = '';                   // don't leave a decrypted note in the DOM after closing
 }
 $('#panel-close').addEventListener('click', closePanel);
@@ -1093,7 +1094,9 @@ function prepHTML(j, jdText) {
   for (const s of skills) (groups[skillCategory(s)] ||= []).push(s);
   const qs = pickQuestions(skills, cat);
   const sectorName = { private_sde: 'SDE strategy', govt_tech: 'Govt tech strategy', defence_officer: 'Defence officer strategy' }[cat];
-  return `
+  const picker = vault ? baselinePicker('data-baseline="prep"') : '';
+  return `${picker ? `<div class="rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">${picker}
+      <p class="mt-1 text-[11px] text-slate-500">✓ / revise marks compare this job with the chosen profile.</p></div>` : ''}
     <section class="rounded-2xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900">
       <h3 class="font-semibold">Key topics from this job</h3>
       ${skills.length ? Object.entries(groups).map(([g, list]) => `<p class="mt-2"><span class="text-xs font-medium uppercase tracking-wide text-slate-500">${esc(g)}</span><br>${list.map(s => {
@@ -1116,6 +1119,7 @@ function prepHTML(j, jdText) {
     <p class="text-center text-xs text-slate-500">The prompt holds only the job, not your personal details.</p>`;
 }
 async function openPrep(j) {
+  if (vault) useBaseline(baselineFor(j));
   panelJob = j;
   openPanel(`Prep strategy · ${companyName(j)}`, roleName(j), prepHTML(j, (jdCache && jdCache[j.id]) || ''));
   const jd = await loadJD(j.id);
@@ -1146,6 +1150,11 @@ Give me: 1) a 2-week day-by-day preparation plan, 2) the 10 most likely technica
   }
 });
 $('#panel-body').addEventListener('change', e => {
+  if (e.target.dataset?.baseline === 'prep' && panelJob) {
+    useBaseline(e.target.value);
+    $('#panel-body').innerHTML = prepHTML(panelJob, (jdCache && jdCache[panelJob.id]) || '');
+    return;
+  }
   const cb = e.target.closest('[data-gstep]'); const j = panelJob;
   if (!cb || !j) return;
   const all = store.get(GUIDE_KEY, {}), set = new Set(all[j.id] || []);
@@ -1223,13 +1232,23 @@ const defaultPrefs = () => ({ roles: 'SDE 1, Software Engineer, Backend Develope
   locations: '', minLpa: '', days: '', shortGoal: '', longGoal: '' });
 const freshExtras = () => ({ resume: { master: SAMPLE_RESUME, updated: '' }, tailored: {}, notes: {},
   ai: { provider: 'none', model: '', key: '', baseUrl: '', redact: true }, prefs: defaultPrefs() });
-const freshVault = () => ({ sections: VAULT_TEMPLATE.map(([title, fields], i) => ({
+const freshVault = () => upgradeVault({ sections: VAULT_TEMPLATE.map(([title, fields], i) => ({
   id: uid(), title, open: i === 0, fields: fields.map(([label, value]) => ({ id: uid(), label, value })) })), ...freshExtras() });
 // Vaults saved by v2.0 have no resume/AI blocks; add them without touching existing data.
 function upgradeVault(v) {
   if (!v) return v;
   const x = freshExtras();
   v.resume ??= x.resume; v.tailored ??= x.tailored; v.ai ??= x.ai; v.prefs ??= x.prefs; v.notes ??= {};
+  // Resume profiles (2.4.5). vault.resume stays the object every resume feature reads; in memory it is the SAME
+  // object as vault.resumes[...] (the active profile, or the baseline picked in Tailor/Prep), so edits land in
+  // that profile. The copy of vault.resume written to storage is ignored on load and re-linked from resumeId.
+  if (!v.resumes || !Object.keys(v.resumes).length) {
+    v.resumes = { main: { ...v.resume, id: 'main', name: 'Main resume', use: '' } };
+    v.resumeId = 'main';
+  }
+  for (const [id, r] of Object.entries(v.resumes)) { r.id = id; r.name ||= 'Resume'; r.master ??= ''; }
+  if (!v.resumes[v.resumeId]) v.resumeId = Object.keys(v.resumes)[0];
+  if (!Object.values(v.resumes).includes(v.resume)) v.resume = v.resumes[v.resumeId];
   v.prefs.sectors ??= x.prefs.sectors;
   return v;
 }
@@ -1247,6 +1266,7 @@ function missingTemplateFields() {
 }
 
 let vault = null;            // decrypted data in memory (null = locked)
+let exportedRecords = 0;
 let vaultKey = null;         // CryptoKey while unlocked (encrypted mode)
 let vaultSalt = null;        // base64 salt for the current key
 let vaultEdit = false, vaultFilter = '', hiddenAt = 0;
@@ -1308,6 +1328,74 @@ async function vaultSetPassphrase(pass) {
   await vaultSave();
 }
 function vaultLock() { if (vaultEncrypted()) { vault = null; vaultKey = null; fitStamp++; } }
+
+/* --- resume profiles: which one is the baseline --- */
+const MAX_PROFILES = 5;
+const profileList = () => vault?.resumes ? Object.values(vault.resumes) : [];
+const USE_LABEL = { private: 'Private SDE jobs', govt: 'Govt & defence jobs' };
+// Default baseline for a job: the profile marked for its sector, else the active one.
+function baselineFor(j) {
+  const want = jobCat(j) === 'private_sde' ? 'private' : 'govt';
+  return (profileList().find(r => r.use === want) || vault?.resumes?.[vault.resumeId])?.id;
+}
+// Point vault.resume at another profile for the open Tailor/Prep sheet (nothing is copied or saved).
+function useBaseline(id) {
+  if (!vault?.resumes?.[id] || vault.resume === vault.resumes[id]) return;
+  vault.resume = vault.resumes[id]; fitStamp++;
+}
+function restoreBaseline() {
+  if (!vault?.resumes || vault.resume === vault.resumes[vault.resumeId]) return;
+  vault.resume = vault.resumes[vault.resumeId]; fitStamp++;
+  if (currentTab === 'jobs') renderJobs();
+}
+function baselinePicker(attr) {
+  const list = profileList();
+  if (list.length < 2) return '';
+  return `<label class="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">Resume profile
+    <select ${attr} class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900">${list.map(r =>
+      `<option value="${esc(r.id)}" ${vault.resume === r ? 'selected' : ''}>${esc(r.name)}${r.use ? ` · ${USE_LABEL[r.use]}` : ''}</option>`).join('')}</select></label>`;
+}
+
+/* --- application records in the backup (2.4.5) ---
+   Saved/applied/hidden flags, your last dates and the kept job copies live in jr.status.v1 so the feed works while
+   the vault is locked. Export puts them inside the backup's vault payload as `track`, so an encrypted backup
+   encrypts them too. Import MERGES them (it never un-saves or un-applies anything already on this phone). */
+function trackForBackup() {
+  const status = {};
+  for (const [id, st] of Object.entries(jobStatus)) {
+    if (!st) continue;
+    const o = {};
+    for (const k of ['saved', 'applied', 'hidden', 'dl', 'snap']) if (st[k]) o[k] = st[k];
+    if (Object.keys(o).length) status[id] = o;
+  }
+  return { v: 1, at: new Date().toISOString(), status, guide: store.get(GUIDE_KEY, {}) };
+}
+function absorbTrack(track) {
+  let n = 0;
+  for (const [id, b] of Object.entries(track?.status || {})) {
+    if (!b || typeof b !== 'object') continue;
+    const st = (jobStatus[id] ||= {});
+    let touched = false;
+    for (const k of ['saved', 'applied', 'hidden']) if (b[k] === true && !st[k]) { st[k] = true; touched = true; }
+    if (b.dl && !st.dl && parseDay(b.dl)) { st.dl = parseDay(b.dl); touched = true; }
+    if (b.snap && typeof b.snap === 'object' && !st.snap) st.snap = b.snap;
+    if (touched) n++;
+  }
+  if (track?.guide && typeof track.guide === 'object') {
+    const all = store.get(GUIDE_KEY, {});
+    for (const [id, steps] of Object.entries(track.guide)) if (Array.isArray(steps)) all[id] = [...new Set([...(all[id] || []), ...steps])];
+    store.set(GUIDE_KEY, all);
+  }
+  syncNoteFlags();
+  return n;
+}
+// jr.status.v1 keeps `noted` so a locked card can say a note exists; rebuild it from the vault's notes.
+function syncNoteFlags() {
+  if (!vault) return;
+  for (const [id, st] of Object.entries(jobStatus)) if (st?.noted && !vault.notes?.[id]) delete st.noted;
+  for (const id of Object.keys(vault.notes || {})) (jobStatus[id] ||= {}).noted = true;
+  store.set(K.status, jobStatus);
+}
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
@@ -1663,14 +1751,19 @@ $('#view-vault').addEventListener('click', async e => {
     vault.sections = vault.sections.filter(s => s.id !== secId);
     await vaultSave(); renderVault();
   } else if (act === 'export') {
+    // vault + application records (track). Encrypted with the vault key when a passphrase is set.
+    const payload = { ...vault, track: trackForBackup() };
+    const nRec = Object.keys(payload.track.status).length;
+    if (vaultEncrypted() && !vaultKey) { toast('Unlock the vault to export'); return; }
     const data = vaultEncrypted()
-      ? { type: 'jobradar-vault', encrypted: true, ...store.get(K.vaultEnc) }
-      : { type: 'jobradar-vault', encrypted: false, vault };
+      ? { type: 'jobradar-vault', format: 2, encrypted: true, ...(await encryptJSON(payload, vaultKey, vaultSalt)) }
+      : { type: 'jobradar-vault', format: 2, encrypted: false, vault: payload };
+    exportedRecords = nRec;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
     a.download = `jobradar-vault-${todayISO()}.json`;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    toast(vaultEncrypted() ? 'Encrypted backup saved' : 'Backup saved (unencrypted)');
+    toast(`${vaultEncrypted() ? 'Encrypted backup saved' : 'Backup saved (unencrypted)'} · ${exportedRecords} job record${exportedRecords === 1 ? '' : 's'}`);
   } else if (act === 'decrypt') {
     if (!confirm('Store the vault unencrypted on this phone?')) return;
     vaultKey = null; vaultSalt = null; store.del(K.vaultEnc); await vaultSave(); renderVault(); toast('Encryption removed');
@@ -1762,23 +1855,36 @@ $('#view-vault').addEventListener('change', async e => {
   if (e.target.id !== 'vault-import' || !e.target.files[0]) return;
   try {
     const data = JSON.parse(await e.target.files[0].text());
-    let imported;
+    let imported, adoptKey = null;
     if (data.type === 'jobradar-vault' && data.encrypted) {
       const pass = prompt('Passphrase for this backup:');
       if (!pass) return;
       const key = await deriveKey(pass, unb64(data.salt));
       try { imported = await decryptJSON(data, key); } catch { throw new Error('Wrong passphrase for backup'); }
+      // phone has no passphrase yet: keep the backup's, so restored notes/records are not stored in plain text
+      if (!vaultKey) adoptKey = { key, salt: data.salt };
     } else if (data.type === 'jobradar-vault') {
       imported = data.vault;
     } else {
       imported = profileToVault(data);
     }
     if (!imported?.sections?.length) throw new Error('No vault data found in file');
-    if (!confirm(`Replace the current vault with ${imported.sections.length} imported sections?`)) return;
+    const track = imported.track; delete imported.track;
+    const nTrack = Object.keys(track?.status || {}).length;
+    if (!confirm(`Replace the current vault with ${imported.sections.length} imported sections${nTrack
+      ? ` and add ${nTrack} saved/applied job record${nTrack > 1 ? 's' : ''}` : ''}? Saved/applied jobs already on this phone are kept.`)) return;
     // a profile.json import has no resume/AI blocks: keep the ones already on this phone
+    const keepResumes = !imported.resumes && !imported.resume;
     vault = upgradeVault({ ...imported, resume: imported.resume ?? vault?.resume,
-      tailored: imported.tailored ?? vault?.tailored, ai: imported.ai ?? vault?.ai });
-    await vaultSave(); renderVault(); toast('Imported');
+      resumes: imported.resumes ?? (keepResumes ? vault?.resumes : undefined),
+      resumeId: imported.resumes ? imported.resumeId : keepResumes ? vault?.resumeId : undefined,
+      tailored: imported.tailored ?? vault?.tailored, ai: imported.ai ?? vault?.ai,
+      notes: { ...(vault?.notes || {}), ...(imported.notes || {}) } });   // notes written here after the backup survive
+    if (adoptKey) { vaultKey = adoptKey.key; vaultSalt = adoptKey.salt; }
+    await vaultSave();
+    const added = absorbTrack(track);
+    renderVault(); renderJobs();
+    toast(nTrack ? `Imported · ${added} job record${added === 1 ? '' : 's'} restored` : 'Imported');
   } catch (err) {
     toast(err.message || 'Import failed');
   } finally {
@@ -2404,9 +2510,10 @@ const STATUS_STYLE = {
   warn: ['!', 'text-amber-700 dark:text-amber-400'], info: ['i', 'text-slate-500'],
 };
 
+let tailorBaseline = null;             // resume profile used for this sheet (null = pick on open)
 function openTailor(job) {
   tailorJob = { ...job };
-  tailorState = null;
+  tailorState = null; tailorBaseline = null;
   $('#sheet-org').textContent = companyName(job);
   $('#sheet-title').textContent = roleName(job);
   $('#sheet').hidden = false;
@@ -2414,7 +2521,7 @@ function openTailor(job) {
   if (!history.state?.sheet) history.pushState({ sheet: 1 }, '');
   renderTailor();
 }
-function hideSheet() { $('#sheet').hidden = true; document.body.style.overflow = ''; }
+function hideSheet() { $('#sheet').hidden = true; document.body.style.overflow = ''; restoreBaseline(); }
 let afterSheetClose = null;
 // Close via history so Android's back button and the ← button behave the same; run `then` afterwards.
 function closeSheet(then) {
@@ -2465,7 +2572,8 @@ async function saveTailorHistory() {
   const s = tailorState;
   vault.tailored[tailorJob.id] = { id: tailorJob.id, at: new Date().toISOString(), title: tailorJob.title, org: tailorJob.org,
     sector: tailorJob.sector, url: tailorJob.url, jd: s.jd.slice(0, 8000), summary: s.summary, tailored: s.tailored,
-    ai: s.ai || '', score: s.ats?.score ?? s.analysis?.score ?? null, summaryEdited: !!s.summaryEdited };
+    ai: s.ai || '', score: s.ats?.score ?? s.analysis?.score ?? null, summaryEdited: !!s.summaryEdited,
+    baseline: vault.resume.id, baselineName: vault.resume.name };
   const entries = Object.values(vault.tailored).sort((x, y) => y.at.localeCompare(x.at));
   for (const old of entries.slice(25)) delete vault.tailored[old.id];
   await vaultSave();
@@ -2475,6 +2583,11 @@ async function renderTailor() {
   const body = $('#sheet-body');
   if (!vault) return renderUnlock(body, renderTailor, 'Your resume is in the encrypted vault. Unlock to tailor it.');
   upgradeVault(vault);
+  if (!tailorBaseline || !vault.resumes[tailorBaseline]) {
+    const last = vault.tailored[tailorJob.id]?.baseline;           // the profile you used for this job last time
+    tailorBaseline = vault.resumes[last] ? last : baselineFor(tailorJob);
+  }
+  useBaseline(tailorBaseline);
   if (!tailorState) {
     body.innerHTML = '<p class="py-8 text-center text-sm text-slate-500">Loading job description…</p>';
     const saved = vault.tailored[tailorJob.id];
@@ -2523,7 +2636,8 @@ async function renderTailor() {
         ${det.vacancies ? `<div><dt class="inline font-semibold">Vacancies: </dt><dd class="inline">${esc(det.vacancies)}</dd></div>` : ''}
         ${det.qualification ? `<div><dt class="inline font-semibold">Qualification: </dt><dd class="inline">${esc(det.qualification)}</dd></div>` : ''}
         ${det.age_limit ? `<div><dt class="inline font-semibold">Age: </dt><dd class="inline">${esc(det.age_limit)}</dd></div>` : ''}</dl>` : ''}
-      <p class="mt-2 text-xs text-slate-500">Baseline: ${esc(baseline)} <button data-tact="gotoresume" class="font-medium text-indigo-700 underline dark:text-indigo-300">change</button></p>
+      ${profileList().length > 1 ? `<div class="mt-2">${baselinePicker('data-baseline="tailor"')}</div>` : ''}
+      <p class="mt-2 text-xs text-slate-500">Baseline: ${profileList().length > 1 ? `<b>${esc(vault.resume.name)}</b> · ` : ''}${esc(baseline)} <button data-tact="gotoresume" class="font-medium text-indigo-700 underline dark:text-indigo-300">${profileList().length > 1 ? 'edit' : 'change'}</button></p>
     </section>
 
     <section class="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
@@ -2617,6 +2731,14 @@ $('#sheet-body').addEventListener('input', e => {
 });
 $('#sheet-body').addEventListener('change', async e => {
   if (!tailorState) return;
+  if (e.target.dataset?.baseline === 'tailor') {        // re-run fact check + tailoring against the chosen profile
+    tailorBaseline = e.target.value; useBaseline(tailorBaseline);
+    const y = $('#sheet').scrollTop;
+    runTailorAnalysis(); await saveTailorHistory(); await renderTailor();
+    $('#sheet').scrollTop = y;
+    toast(`Baseline: ${vault.resume.name}`);
+    return;
+  }
   if (['t-summary', 't-ai'].includes(e.target.id)) saveTailorHistory();
   const k = e.target.dataset?.attest;
   if (k) {
@@ -3146,8 +3268,23 @@ function renderResume() {
     </section>
 
     <section class="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-      <div class="flex items-center"><h2 class="font-semibold">Master resume</h2>
+      <div class="flex items-center"><h2 class="font-semibold">Resume profiles</h2>
         <span id="r-count" class="ml-auto text-xs text-slate-400">${master.length} chars</span></div>
+      <div class="mt-2 flex min-w-0 items-center gap-2">
+        <select id="r-profile" aria-label="Active resume profile" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium dark:border-slate-700 dark:bg-slate-900">${profileList().map(r =>
+          `<option value="${esc(r.id)}" ${r.id === vault.resumeId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
+        <button data-ract="newprofile" class="shrink-0 rounded-xl border border-indigo-300 px-3 py-2 text-sm font-medium text-indigo-700 dark:border-indigo-800 dark:text-indigo-300" ${profileList().length >= MAX_PROFILES ? 'disabled' : ''}>＋ New</button>
+      </div>
+      <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
+        <label class="flex min-w-0 items-center gap-1.5 text-slate-600 dark:text-slate-300">Default for
+          <select id="r-use" class="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900">
+            <option value="">no sector</option>${Object.entries(USE_LABEL).map(([k, l]) => `<option value="${k}" ${vault.resume.use === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <button data-ract="renameprofile" class="rounded-lg border border-slate-200 px-2 py-1 dark:border-slate-700">Rename</button>
+        ${profileList().length > 1 ? '<button data-ract="delprofile" class="rounded-lg border border-slate-200 px-2 py-1 text-red-700 dark:border-slate-700 dark:text-red-300">Delete</button>' : ''}
+      </div>
+      <p class="mt-1 text-[11px] text-slate-500">${profileList().length > 1
+        ? 'Tailor and Prep start with the profile set as default for the job\'s sector; you can switch inside the sheet. ★ Fit scores in the feed use the profile selected here.'
+        : 'Add a second profile (e.g. a Govt / Defence version) to pick it as the baseline in Tailor and Prep.'}</p>
       <p class="mt-1 text-xs font-medium ${src?.type === 'pdf' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500'}">Source: ${src?.type === 'pdf'
         ? `PDF “${esc(src.name)}” · ${src.pages} page${src.pages > 1 ? 's' : ''} · ${src.words} words · imported ${esc(timeAgo(src.at))}${src.edited ? ' · edited since' : ''}`
         : 'typed or pasted'} · used as the baseline for every tailored resume</p>
@@ -3215,6 +3352,18 @@ $('#view-resume').addEventListener('input', e => {
 });
 $('#view-resume').addEventListener('change', async e => {
   if (!vault) return;
+  if (e.target.id === 'r-profile') {
+    vault.resumeId = e.target.value; vault.resume = vault.resumes[vault.resumeId];
+    await vaultSave(); renderResume(); toast(`Active profile: ${vault.resume.name}`);
+    return;
+  }
+  if (e.target.id === 'r-use') {
+    const use = e.target.value;
+    if (use) for (const r of profileList()) if (r !== vault.resume && r.use === use) r.use = '';   // one default per sector
+    vault.resume.use = use;
+    await vaultSave(); renderResume();
+    return;
+  }
   if (e.target.id === 'r-provider') {
     const p = e.target.value;
     $('#r-ai-fields').hidden = p === 'none';
@@ -3236,6 +3385,31 @@ $('#view-resume').addEventListener('click', async e => {
     baseUrl: $('#r-base').value.trim(), redact: $('#r-redact').checked });
   try {
     if (act === 'copymaster') copyText(vault.resume.master, 'Master resume copied');
+    else if (act === 'newprofile') {
+      if (profileList().length >= MAX_PROFILES) throw new Error(`Up to ${MAX_PROFILES} profiles`);
+      const first = profileList().length === 1;
+      const name = (prompt('Name for the new profile (it starts as a copy of the current one):', first ? 'Govt / Defence baseline' : 'New profile') || '').trim().slice(0, 40);
+      if (!name) return;
+      const id = 'p' + uid(), cur = vault.resume;
+      const govt = /gov|defen|psu|drdo|army|navy|air force|officer/i.test(name), sde = /sde|software|tech|private/i.test(name);
+      const use = govt ? 'govt' : sde ? 'private' : '';
+      if (use) for (const r of profileList()) if (r.use === use) r.use = '';
+      if (first && use === 'govt' && !cur.use) cur.use = 'private';   // the original becomes the SDE default
+      vault.resumes[id] = { ...clone(cur), id, name, use, updated: new Date().toISOString() };
+      vault.resumeId = id; vault.resume = vault.resumes[id];
+      await vaultSave(); renderResume();
+      toast(`“${name}” created as a copy. Edit it below.`);
+    } else if (act === 'renameprofile') {
+      const name = (prompt('Profile name:', vault.resume.name) || '').trim().slice(0, 40);
+      if (!name) return;
+      vault.resume.name = name; await vaultSave(); renderResume();
+    } else if (act === 'delprofile') {
+      if (profileList().length < 2) return;
+      if (!confirm(`Delete the profile “${vault.resume.name}” and its resume text?`)) return;
+      delete vault.resumes[vault.resumeId];
+      vault.resumeId = Object.keys(vault.resumes)[0]; vault.resume = vault.resumes[vault.resumeId];
+      await vaultSave(); renderResume(); toast(`Active profile: ${vault.resume.name}`);
+    }
     else if (act === 'gotoimport') {
       showTab('vault');
       $('#vaultPdfInput')?.click();             // same tap = user gesture, so the file picker may open
