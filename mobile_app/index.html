@@ -155,14 +155,15 @@
    - the job feed it downloads (public, from this site)
    - settings you explicitly "Sync to backend" (GitHub API, your token)
    ===================================================================== */
-const APP_VERSION = '2.4.3';
+const APP_VERSION = '2.4.4';
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Math.random().toString(36).slice(2, 10);
-const todayISO = () => new Date().toISOString().slice(0, 10);
+const localISO = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const todayISO = () => localISO(new Date());     // LOCAL date: toISOString() is UTC, which is still "yesterday" in India until 05:30
 const lines = el => el.value.split('\n').map(s => s.trim()).filter(Boolean);
 const clone = o => JSON.parse(JSON.stringify(o));
 
@@ -285,7 +286,29 @@ const FALLBACK_CFG = {
 let settings = Object.assign({ feedUrl: './data/jobs.json', hideExpired: true, overrides: {} }, store.get(K.settings, {}));
 delete settings.vapidKey;                               // notifications were removed in 2.2.1
 delete settings.overrides?.notify_low_priority;
-let jobStatus = store.get(K.status, {});           // id -> {saved, applied, hidden}
+let jobStatus = store.get(K.status, {});           // id -> {saved, applied, hidden, dl, noted, snap}
+/* Saved/applied jobs keep a small copy of the PUBLIC listing (title, org, links, dates; no personal data), so they
+   stay in Saved/Applied after the scraper drops them from the feed (portal expiry, feed cap). */
+const SNAP_KEYS = ['id', 'title', 'org', 'sector', 'url', 'source', 'source_id', 'location', 'posted', 'deadline', 'degree',
+  'is_news', 'official_url', 'portal', 'priority', 'category', 'first_seen'];
+function snapOf(j) { const o = {}; for (const k of SNAP_KEYS) if (j[k] != null && j[k] !== '') o[k] = j[k]; return o; }
+function allJobs() {
+  if (!feed) return [];
+  const have = new Set(feed.jobs.map(j => j.id));
+  const kept = Object.entries(jobStatus).filter(([id, st]) => st && st.snap && (st.saved || st.applied) && !have.has(id))
+    .map(([id, st]) => ({ ...st.snap, id, _gone: true }));
+  return kept.length ? feed.jobs.concat(kept) : feed.jobs;
+}
+const jobById = id => allJobs().find(x => x.id === id);
+function refreshSnaps() {                          // backfill copies for jobs saved before 2.4.4
+  if (!feed) return;
+  let changed = false;
+  for (const j of feed.jobs) {
+    const st = jobStatus[j.id];
+    if (st && (st.saved || st.applied) && (!st.snap || st.snap.deadline !== j.deadline)) { st.snap = snapOf(j); changed = true; }
+  }
+  if (changed) store.set(K.status, jobStatus);
+}
 let feed = null, feedError = '', feedFromCache = false, loading = false;
 let prevSeen = store.get(K.lastSeen, '');
 let chip = 'all', query = '';
@@ -387,7 +410,7 @@ function visibleJobs(which = chip, opts = {}) {
   const today = todayISO();
   const q = query.toLowerCase();
   const cutoff = freshCutoff(), keepUndated = opts.undated ?? showUndated;
-  const list = feed.jobs.filter(j => {
+  const list = allJobs().filter(j => {
     const st = jobStatus[j.id] || {};
     const roles = j.sector === 'Private' ? (cfg('private_role_keywords') || cfg('role_keywords')) : [...cfg('role_keywords'), ...officer];
     const cat = jobCat(j);
@@ -398,14 +421,17 @@ function visibleJobs(which = chip, opts = {}) {
     if (which === 'private' && cat !== 'private_sde') return false;
     if (which === 'govt' && cat !== 'govt_tech') return false;
     if (which === 'defence' && cat !== 'defence_officer') return false;
-    if (q && !(j.title + ' ' + j.org + ' ' + companyName(j)).toLowerCase().includes(q)) return false;
+    if (q && !(j.title + ' ' + j.org + ' ' + companyName(j) + ' ' + (vault?.notes?.[j.id]?.text || '')).toLowerCase().includes(q)) return false;
     if (which === 'saved' || which === 'applied') return true;     // never hide your own picks
-    if (cutoff) {                                          // freshness pill (saved/applied/hidden are exempt above)
+    if (j._gone) return false;
+    const closed = isClosed(j);
+    if (which === 'closed') { if (!closed) return false; }       // the "Closed listings" view: closed only, any age
+    else if (settings.hideExpired && closed) return false;
+    else if (cutoff) {                                          // freshness pill (saved/applied/hidden are exempt above)
       const t = postedTime(j);
       if (t == null ? !keepUndated : t < cutoff) return false;
     }
     if (secOn[j.sector] === false || srcOn[j.source_id] === false) return false;
-    if (settings.hideExpired && j.deadline && j.deadline < today) return false;
     const t = normQuotes(j.title).toLowerCase();
     if (kwHit(t, excl)) return false;
     const titleRole = kwHit(t, roles);
@@ -421,8 +447,14 @@ function visibleJobs(which = chip, opts = {}) {
     if (!vault) return [];
     return list.map(j => [j, fitFor(j).score]).filter(([, sc]) => sc >= 75).sort((x, y) => y[1] - x[1]).map(([j]) => j);
   }
-  // high priority (SDE roles, defence govt) first, newest first within each group
-  return list.sort((x, y) => (isHigh(y) - isHigh(x)) || String(y.first_seen).localeCompare(String(x.first_seen)));
+  const newest = (x, y) => String(y.first_seen || '').localeCompare(String(x.first_seen || ''));
+  if (which === 'saved' || which === 'applied') {
+    // tracker order: open last dates soonest first, then no date, then closed
+    const rank = j => { const d = daysLeft(deadlineOf(j).iso); return d == null ? [1, 0] : d < 0 ? [2, -d] : [0, d]; };
+    return list.sort((x, y) => { const a = rank(x), b = rank(y); return (a[0] - b[0]) || (a[1] - b[1]) || newest(x, y); });
+  }
+  // closed last (when shown), then high priority (SDE roles, defence govt), newest first within each group
+  return list.sort((x, y) => (isClosed(x) - isClosed(y)) || (isHigh(y) - isHigh(x)) || newest(x, y));
 }
 
 /* ---------- candidate fit (0-100), computed ON THE PHONE ----------
@@ -504,20 +536,41 @@ const CHIP_TONE = {
   warn: 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
   bad: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300',
   mute: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
-  gone: 'bg-slate-100 text-slate-400 line-through dark:bg-slate-800 dark:text-slate-500'
+  gone: 'bg-slate-100 text-slate-400 line-through dark:bg-slate-800 dark:text-slate-500',
+  closed: 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
 };
 const pill = (text, tone = 'mute', title = '') =>
   `<span class="whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium ${CHIP_TONE[tone]}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`;
 
-function deadlineChip(iso) {
-  // No date found is NOT the same as "open": the notice may have closed. Say so instead of guessing.
-  if (!iso) return pill('Deadline: ?', 'mute', 'No last date found in the listing - check the notice');
-  const days = Math.round((new Date(iso + 'T23:59:59') - new Date()) / 86400000);
-  const label = new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-  if (days < 0) return pill(`Closed ${label}`, 'gone');
-  const left = days === 0 ? 'today' : days + 'd';
-  return pill(`Deadline: ${label} · ${left}`, days <= 3 ? 'bad' : days <= 7 ? 'warn' : 'ok');
+/* Last dates. Compared as LOCAL calendar days (the old math rounded hours, so "tomorrow" at 10 am showed "2d").
+   A last date you set in the tracker sheet wins over the feed's (only ~1 in 100 feed items carry one). */
+function parseDay(v) {
+  const t = String(v || '').trim();
+  if (!t) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(t)) { const iso = t.slice(0, 10); return Number.isFinite(Date.parse(iso)) ? iso : ''; }
+  const ms = Date.parse(t);
+  return Number.isFinite(ms) ? localISO(new Date(ms)) : '';
 }
+const dayNum = iso => { const [y, m, d] = iso.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 864e5); };
+const daysLeft = iso => iso ? dayNum(iso) - dayNum(todayISO()) : null;
+function deadlineOf(j) {
+  const own = parseDay(jobStatus[j.id]?.dl);
+  return own ? { iso: own, mine: true } : { iso: parseDay(j.deadline), mine: false };
+}
+const isClosed = j => { const d = daysLeft(deadlineOf(j).iso); return d != null && d < 0; };
+const shortDay = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+function deadlineChip(jOrIso) {
+  // No date found is NOT the same as "open": the notice may have closed. Say so instead of guessing.
+  const { iso, mine } = jOrIso && typeof jOrIso === 'object' ? deadlineOf(jOrIso) : { iso: parseDay(jOrIso), mine: false };
+  if (!iso) return pill('Deadline: ?', 'mute', 'No last date found in the listing - check the notice, or set it with 📝');
+  const days = daysLeft(iso), label = shortDay(iso), by = mine ? ' ✎' : '';
+  const tip = `Last date ${label}${mine ? ' (set by you)' : ''}`;
+  if (days < 0) return pill(`Closed · ${label}${by}`, 'closed', tip);
+  if (days === 0) return pill(`Closes today${by}`, 'bad', tip);
+  if (days === 1) return pill(`Closes tomorrow${by}`, 'bad', tip);
+  return pill(days <= 7 ? `${days}d left · ${label}${by}` : `Last date ${label} · ${days}d${by}`, days <= 3 ? 'bad' : days <= 7 ? 'warn' : 'ok', tip);
+}
+const nextLabel = iso => { const d = daysLeft(iso); return d == null ? '' : d < 0 ? `was ${shortDay(iso)}` : d === 0 ? 'today' : d === 1 ? 'tomorrow' : `${shortDay(iso)} · ${d}d`; };
 const deadlineBadge = deadlineChip;   // older callers (tailor sheet)
 
 function catChip(j) {
@@ -568,7 +621,7 @@ function jobCard(j) {
   const snippet = j.snippet || (j.summary && !String(j.title).includes(j.summary.slice(0, 40)) ? j.summary : '');
   const chips = [
     catChip(j),
-    deadlineChip(j.deadline),
+    deadlineChip(j),
     degreeChip(j),
     det.vacancies ? pill(`${det.vacancies} posts`) : '',
     /gate/i.test(j.notes || '') ? pill('GATE', 'warn', j.notes) : '',
@@ -576,14 +629,16 @@ function jobCard(j) {
     det.pay ? pill(det.pay.label, 'mute', det.pay.basis === 'basic' ? 'Basic pay from the notice; gross pay is higher' : 'Pay stated in the listing') : '',
     isNew ? '<span class="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">NEW</span>' : ''
   ].filter(Boolean).join('');
-  const meta = [j.source, j.also_on?.length ? `also on ${j.also_on.join(', ')}` : '', j.posted ? 'posted ' + j.posted : '',
+  const closed = isClosed(j);
+  const meta = [j._gone ? 'no longer in the feed (kept because you saved/applied it)' : '', j.source, j.also_on?.length ? `also on ${j.also_on.join(', ')}` : '', j.posted ? 'posted ' + j.posted : '',
     j.is_news && !j.official_url && !j.portal ? 'apply link is in the article' : '']
     .filter(Boolean).join(' · ');
   return `
-  <li id="job-${esc(j.id)}" class="rounded-xl border bg-white p-3 shadow-sm dark:bg-slate-900 ${high ? 'border-slate-200 dark:border-slate-800' : 'border-slate-200/70 opacity-85 dark:border-slate-800/70'}">
+  <li id="job-${esc(j.id)}" class="rounded-xl border bg-white p-3 shadow-sm dark:bg-slate-900 ${high && !closed ? 'border-slate-200 dark:border-slate-800' : 'border-slate-200/70 opacity-85 dark:border-slate-800/70'}">
     <p class="truncate text-xs font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">${esc(companyName(j))}</p>
     <h3 class="text-[15px] font-semibold leading-snug">${esc(roleName(j))}</h3>
     <div class="mt-1.5 flex flex-wrap gap-1">${chips}</div>
+    ${trackLine(j, st)}
     ${fitLine(j)}
     ${snippet ? `<p class="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">${esc(snippet)}</p>` : ''}
     <p class="mt-1 truncate text-[10px] text-slate-400">${esc(meta)}</p>
@@ -622,10 +677,12 @@ function renderJobs() {
   if (currentTab === 'jobs') $('#hdr-title').textContent = 'Jobs';
 
   const labels = vault ? { fit: '★ Top fit', ...CHIP_LABELS } : CHIP_LABELS;
-  if (!(chip in labels) && chip !== 'hidden') chip = 'all';
+  if (!(chip in labels) && chip !== 'hidden' && chip !== 'closed') chip = 'all';
   ensureJDForFit();
+  refreshSnaps();
   const counts = {};
   for (const c of [...Object.keys(labels), 'hidden']) counts[c] = visibleJobs(c).length;
+  counts.closed = settings.hideExpired || chip === 'closed' ? visibleJobs('closed').length : 0;
   const freshLabel = FRESH_OPTS.find(([v]) => v === settings.fresh)[1];
   const freshPill = `<button data-fresh-toggle aria-expanded="${freshOpen}" aria-controls="fresh-menu" title="Freshness: when the job was posted"
       class="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium ${settings.fresh
@@ -641,7 +698,7 @@ function renderJobs() {
       ? 'border-indigo-600 bg-indigo-600 text-white'
       : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}">
       ${label} <span class="opacity-70">${counts[c]}</span></button>`).join('')
-    + (chip === 'hidden' ? `<button data-chip="all" class="shrink-0 rounded-full border border-indigo-600 bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white">Hidden ${counts.hidden} ✕</button>` : '');
+    + (chip === 'hidden' || chip === 'closed' ? `<button data-chip="all" class="shrink-0 rounded-full border border-indigo-600 bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white">${chip === 'hidden' ? 'Hidden' : 'Closed'} ${counts[chip]} ✕</button>` : '');
 
   const notice = $('#feed-notice');
   if (feedError && !feed) {
@@ -666,9 +723,13 @@ function renderJobs() {
   const undatedNote = !undated ? '' : `<li class="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
       ${showUndated ? `Showing ${undated} listing${undated > 1 ? 's' : ''} with no posting date.` : `${undated} listing${undated > 1 ? 's have' : ' has'} no posting date and ${undated > 1 ? 'are' : 'is'} hidden in this window.`}
       <button data-undated class="font-semibold text-indigo-700 underline dark:text-indigo-300">${showUndated ? 'Hide them' : 'Show them'}</button></li>`;
-  const hiddenLink = feed && chip !== 'hidden' && counts.hidden
-    ? `<li class="pt-1 text-center"><button data-chip-link="hidden" class="text-xs text-slate-500 underline">Show hidden (${counts.hidden})</button></li>` : '';
-  $('#job-list').innerHTML = undatedNote + (list.length ? list.map(jobCard).join('') : (feed ? `
+  const footLinks = !feed || chip === 'hidden' || chip === 'closed' ? [] : [
+    counts.closed && settings.hideExpired && chip !== 'saved' && chip !== 'applied' ? `<button data-chip-link="closed" class="text-xs text-slate-500 underline">Closed listings (${counts.closed})</button>` : '',
+    counts.hidden ? `<button data-chip-link="hidden" class="text-xs text-slate-500 underline">Show hidden (${counts.hidden})</button>` : ''].filter(Boolean);
+  const hiddenLink = footLinks.length ? `<li class="flex justify-center gap-5 pt-1">${footLinks.join('')}</li>` : '';
+  const closedNote = chip === 'closed' && list.length ? `<li class="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+      Last date has passed. Kept here for reference; Saved and Applied still list them.</li>` : '';
+  $('#job-list').innerHTML = undatedNote + closedNote + trackerSummary(list) + (list.length ? list.map(jobCard).join('') : (feed ? `
     <li class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700">
       ${settings.fresh ? `Nothing posted in the last ${FRESH_OPTS.find(([v]) => v === settings.fresh)[1]}. <button data-fresh="" class="font-semibold text-indigo-700 underline dark:text-indigo-300">Show any time</button>`
         : chip === 'all' && !query ? 'No open matches right now. New ones arrive every 3 hours.' : 'Nothing here.'}
@@ -699,13 +760,15 @@ $('#snack-undo').addEventListener('click', () => { const u = snackUndo; hideSnac
 const STATUS_WORDS = { saved: ['Saved', 'Removed from saved'], applied: ['Marked applied', 'Unmarked applied'], hidden: ['Job hidden', 'Job restored'] };
 // Toggle a status and offer Undo. Undo restores the exact previous value, even if other jobs changed meanwhile.
 function toggleStatus(id, key, after) {
-  const prev = !!(jobStatus[id] || {})[key];
+  const prev = !!(jobStatus[id] || {})[key], prevSnap = (jobStatus[id] || {}).snap;
+  const j = jobById(id);
   setStatus(id, key);
   after?.();
-  const j = feed?.jobs.find(x => x.id === id);
   const name = j ? roleName(j).slice(0, 28) : '';
   showSnack(`${STATUS_WORDS[key][prev ? 1 : 0]}${name ? ': ' + name : ''}`, () => {
-    (jobStatus[id] ||= {})[key] = prev;
+    const st = (jobStatus[id] ||= {});
+    st[key] = prev;
+    if (prevSnap) st.snap = prevSnap;
     store.set(K.status, jobStatus);
     renderJobs();
     after?.();
@@ -715,6 +778,8 @@ function toggleStatus(id, key, after) {
 function setStatus(id, key) {
   const st = jobStatus[id] || {};
   st[key] = !st[key];
+  if (st.saved || st.applied) { const j = feed?.jobs.find(x => x.id === id); if (j) st.snap = snapOf(j); }
+  else delete st.snap;                               // a job you neither saved nor applied to needs no copy
   jobStatus[id] = st;
   store.set(K.status, jobStatus);
   renderJobs();
@@ -750,28 +815,127 @@ $('#job-list').addEventListener('click', e => {
     else if (!sessionTips.autofill) { sessionTips.autofill = true; toast('Tip: one-tap autofill works in desktop Chrome / Firefox with the JobRadar userscript (Vault tab)'); }
     return;
   }
-  if (act === 'guide') { const j = feed.jobs.find(x => x.id === id); if (j) openGuide(j); return; }
-  if (act === 'prep') { const j = feed.jobs.find(x => x.id === id); if (j) openPrep(j); return; }
+  if (act === 'guide') { const j = jobById(id); if (j) openGuide(j); return; }
+  if (act === 'prep') { const j = jobById(id); if (j) openPrep(j); return; }
+  if (act === 'note') { const j = jobById(id); if (j) openTracker(j); return; }
   if (act === 'more') { const m = $(`[data-more="${CSS.escape(id)}"]`); if (m) { m.classList.toggle('hidden'); m.classList.toggle('flex'); } return; }
   if (act === 'save') toggleStatus(id, 'saved');
   if (act === 'applied') toggleStatus(id, 'applied');
   if (act === 'hide') toggleStatus(id, 'hidden');
-  if (act === 'copylink') { const j = feed.jobs.find(x => x.id === id); if (j) copyText(j.url, 'Link copied'); }
-  if (act === 'tailor') { const j = feed.jobs.find(x => x.id === id); if (j) openTailor(j); }
+  if (act === 'copylink') { const j = jobById(id); if (j) copyText(j.url, 'Link copied'); }
+  if (act === 'tailor') { const j = jobById(id); if (j) openTailor(j); }
 });
 const sessionTips = {};
 
 /* =====================================================================
+   TRACKER: per-job last date (device, not personal) + private note (vault)
+   The note lives in vault.notes, so it is AES-GCM encrypted whenever the vault has a passphrase, is in the
+   vault backup, and is never sent anywhere (autofill gets sections/resume only; AI prompts never include it).
+   jr.status.v1 only keeps `noted: true` so a locked card can say a note exists without revealing it.
+   ===================================================================== */
+const NOTE_MAX = 300;
+function trackLine(j, st) {
+  if (!(st.saved || st.applied)) return '';
+  const n = vault?.notes?.[j.id];
+  let body;
+  if (n && (n.text || n.next)) {
+    body = `<span aria-hidden="true">📝</span><span class="min-w-0 flex-1 truncate">${esc(n.text || 'Note')}</span>${n.next
+      ? `<span class="shrink-0 font-semibold ${daysLeft(n.next) >= 0 && daysLeft(n.next) <= 2 ? 'text-red-700 dark:text-red-300' : ''}">Next ${esc(nextLabel(n.next))}</span>` : ''}`;
+  } else if (!vault && st.noted) {
+    body = '<span aria-hidden="true">🔒</span><span class="min-w-0 flex-1 truncate">Note saved · unlock the vault to read it</span>';
+  } else {
+    body = '<span class="min-w-0 flex-1 truncate font-medium text-indigo-700 dark:text-indigo-300">＋ Add note / last date</span>';
+  }
+  return `<button data-act="note" data-id="${esc(j.id)}" aria-label="Tracker note" class="mt-1.5 flex w-full min-w-0 items-center gap-1.5 rounded-lg bg-slate-50 px-2 py-1.5 text-left text-xs text-slate-700 active:bg-slate-100 dark:bg-slate-800/60 dark:text-slate-300">${body}</button>`;
+}
+function trackerSummary(list) {
+  if ((chip !== 'saved' && chip !== 'applied') || !list.length) return '';
+  const soon = list.filter(j => { const d = daysLeft(deadlineOf(j).iso); return d != null && d >= 0 && d <= 3; }).length;
+  const closed = list.filter(isClosed).length;
+  const noted = list.filter(j => jobStatus[j.id]?.noted).length;
+  const next = !vault ? null : list.map(j => [j, vault.notes?.[j.id]?.next]).filter(([, n]) => n && daysLeft(n) >= 0)
+    .sort((a, b) => a[1].localeCompare(b[1]))[0];
+  const parts = [`${list.length} ${chip}`, soon ? `${soon} closing in ≤3d` : '', closed ? `${closed} closed` : '',
+    noted ? `${noted} with notes${vault ? '' : ' (locked)'}` : '', next ? `next: ${roleName(next[0]).slice(0, 20)}, ${nextLabel(next[1])}` : ''];
+  return `<li class="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">${esc(parts.filter(Boolean).join(' · '))}</li>`;
+}
+function trackerHTML(j) {
+  const st = jobStatus[j.id] || {}, own = parseDay(st.dl), feedDl = parseDay(j.deadline);
+  const n = vault?.notes?.[j.id] || {};
+  const inp = 'w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-900';
+  const card = 'rounded-2xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900';
+  const noteBlock = vault ? `
+      <label for="tr-note" class="block text-xs font-semibold">Private note</label>
+      <textarea id="tr-note" rows="3" maxlength="${NOTE_MAX}" placeholder="Portal used, registration / roll no., OA or SSB date…" class="${inp} mt-1">${esc(n.text || '')}</textarea>
+      <p class="mt-0.5 text-right text-[11px] text-slate-400"><span id="tr-count">${(n.text || '').length}</span>/${NOTE_MAX}</p>
+      <label for="tr-next" class="mt-1 block text-xs font-semibold">Next date <span class="font-normal text-slate-500">(OA, interview, SSB, exam)</span></label>
+      <input id="tr-next" type="date" value="${esc(parseDay(n.next))}" class="${inp} mt-1">
+      <p class="mt-2 text-[11px] ${vaultKey ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}">${vaultKey
+        ? '🔒 Encrypted with your vault passphrase. Stays on this phone and in your vault backup.'
+        : '⚠ Your vault has no passphrase, so this note is stored in plain text on this phone. Set a passphrase in the Vault tab to encrypt it.'}</p>`
+    : `<p class="text-xs text-slate-600 dark:text-slate-300">🔒 Notes are encrypted with your vault${st.noted ? ' (this job has one)' : ''}.</p>
+       <button data-tr="unlock" class="mt-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold dark:border-slate-700">Unlock in Vault</button>`;
+  return `
+    <section class="${card}">
+      <div class="flex flex-wrap gap-1">${deadlineChip(j)}${catChip(j)}</div>
+      <label for="tr-dl" class="mt-3 block text-xs font-semibold">Last date to apply</label>
+      <input id="tr-dl" type="date" value="${esc(own)}" class="${inp} mt-1">
+      <p class="mt-1 text-[11px] text-slate-500">${feedDl ? `The listing says ${esc(shortDay(feedDl))}. Set a date only to correct it.` : 'The listing had no last date. Copy it from the notice to get "Closes in 3d" and auto-move to Closed.'}
+        Stored on this phone (it is not personal data, so it works while the vault is locked).</p>
+    </section>
+    <section class="${card}">${noteBlock}</section>
+    <div class="flex gap-2">
+      <button data-tr="save" class="flex-1 rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white active:bg-indigo-700">Save</button>
+      ${vault && (n.text || n.next) ? '<button data-tr="delete" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-red-700 dark:border-slate-700 dark:text-red-300">Delete note</button>' : ''}
+    </div>`;
+}
+function openTracker(j) {
+  openPanel(jobStatus[j.id]?.applied ? 'Applied · tracker' : 'Saved · tracker', roleName(j), trackerHTML(j));
+  trackerJob = j;
+}
+async function saveTracker(del) {
+  const j = trackerJob; if (!j) return;
+  const st = (jobStatus[j.id] ||= {});
+  const dl = parseDay($('#tr-dl')?.value);
+  if (dl) st.dl = dl; else delete st.dl;
+  const noteEl = $('#tr-note');
+  if (noteEl && !vault) { toast('Vault locked meanwhile: note not saved'); store.set(K.status, jobStatus); return; }
+  if (noteEl) {
+    const text = del ? '' : noteEl.value.trim().slice(0, NOTE_MAX), next = del ? '' : parseDay($('#tr-next').value);
+    vault.notes ||= {};
+    if (text || next) vault.notes[j.id] = { text, next, at: new Date().toISOString() }; else delete vault.notes[j.id];
+    st.noted = !!(text || next);
+    await vaultSave();
+  }
+  if (!st.noted) delete st.noted;
+  store.set(K.status, jobStatus);
+  closePanel(); renderJobs();
+  toast(del ? 'Note deleted' : noteEl && vaultKey ? 'Saved (note encrypted)' : 'Saved');
+}
+$('#panel-body').addEventListener('click', e => {
+  const b = e.target.closest('[data-tr]');
+  if (!b || !trackerJob) return;
+  if (b.dataset.tr === 'save') saveTracker(false);
+  if (b.dataset.tr === 'delete' && confirm('Delete this note?')) saveTracker(true);
+  if (b.dataset.tr === 'unlock') { closePanel(); showTab('vault'); }
+});
+$('#panel-body').addEventListener('input', e => { if (e.target.id === 'tr-note') $('#tr-count').textContent = e.target.value.length; });
+
+/* =====================================================================
    PANEL SHEET: govt application guide + prep strategy
    ===================================================================== */
-let panelJob = null;
+let panelJob = null, trackerJob = null;
 function openPanel(kicker, title, html) {
+  trackerJob = null;
   $('#panel-kicker').textContent = kicker; $('#panel-title').textContent = title;
   $('#panel-body').innerHTML = html;
   $('#panel-sheet').hidden = false; $('#panel-sheet').scrollTop = 0;
   document.body.style.overflow = 'hidden';
 }
-function closePanel() { $('#panel-sheet').hidden = true; document.body.style.overflow = ''; panelJob = null; }
+function closePanel() {
+  $('#panel-sheet').hidden = true; document.body.style.overflow = ''; panelJob = null; trackerJob = null;
+  $('#panel-body').innerHTML = '';                   // don't leave a decrypted note in the DOM after closing
+}
 $('#panel-close').addEventListener('click', closePanel);
 
 const GUIDE_KEY = 'jr.guide.v1';                   // which steps you ticked, per job (no personal data)
@@ -830,7 +994,7 @@ function guideHTML(j) {
   const portal = j.official_url || j.url;
   return `
     <section class="rounded-2xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900">
-      <div class="flex flex-wrap gap-1">${deadlineChip(j.deadline)}${catChip(j)}</div>
+      <div class="flex flex-wrap gap-1">${deadlineChip(j)}${catChip(j)}</div>
       <p class="mt-2 text-xs text-slate-500">${autofill.detected
         ? 'The autofill userscript is active in this browser: on the portal, tap the purple JR button to fill what it recognises, then use these steps for the rest.'
         : 'Govt portals use multi-page forms the autofill script cannot always read. Tap any value below to copy it, then paste it into the form. For one-tap filling, use desktop Chrome or Firefox with the JobRadar userscript (Vault tab).'}</p>
@@ -1057,7 +1221,7 @@ Fundamentals: Data Structures & Algorithms, OOP, DBMS, Operating Systems, Comput
 `;
 const defaultPrefs = () => ({ roles: 'SDE 1, Software Engineer, Backend Developer', sectors: { private: true, govt: true, defence: true },
   locations: '', minLpa: '', days: '', shortGoal: '', longGoal: '' });
-const freshExtras = () => ({ resume: { master: SAMPLE_RESUME, updated: '' }, tailored: {},
+const freshExtras = () => ({ resume: { master: SAMPLE_RESUME, updated: '' }, tailored: {}, notes: {},
   ai: { provider: 'none', model: '', key: '', baseUrl: '', redact: true }, prefs: defaultPrefs() });
 const freshVault = () => ({ sections: VAULT_TEMPLATE.map(([title, fields], i) => ({
   id: uid(), title, open: i === 0, fields: fields.map(([label, value]) => ({ id: uid(), label, value })) })), ...freshExtras() });
@@ -1065,7 +1229,7 @@ const freshVault = () => ({ sections: VAULT_TEMPLATE.map(([title, fields], i) =>
 function upgradeVault(v) {
   if (!v) return v;
   const x = freshExtras();
-  v.resume ??= x.resume; v.tailored ??= x.tailored; v.ai ??= x.ai; v.prefs ??= x.prefs;
+  v.resume ??= x.resume; v.tailored ??= x.tailored; v.ai ??= x.ai; v.prefs ??= x.prefs; v.notes ??= {};
   v.prefs.sectors ??= x.prefs.sectors;
   return v;
 }
@@ -1152,6 +1316,8 @@ document.addEventListener('visibilitychange', () => {
     if (currentTab === 'vault') renderVault();
     if (currentTab === 'resume') renderResume();
     if (!$('#sheet').hidden) renderTailor();
+    if (trackerJob) closePanel();
+    renderJobs();
   }
   if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) loadFeed();
 });
@@ -3180,7 +3346,7 @@ function renderSettings() {
       ${ta('f-other', 'Other disciplines (posts limited to these are skipped)', cfg('other_disciplines'), 3)}
       <label class="flex items-center justify-between text-sm font-medium">Max experience required (years)
         <input id="f-exp" type="number" min="0" max="30" value="${esc(cfg('max_experience_years'))}" class="w-20 rounded-xl border border-slate-200 bg-transparent px-3 py-1.5 text-right dark:border-slate-700"></label>
-      ${toggle('f-hideexp', 'Hide jobs whose last date has passed', settings.hideExpired)}
+      ${toggle('f-hideexp', 'Move closed listings (last date passed) out of the feed. They stay under "Closed listings" at the end of the list, and in Saved / Applied', settings.hideExpired)}
       <div class="flex flex-wrap gap-2">${btn('savefilters', 'Save filters', true)}${btn('resetfilters', 'Reset to backend defaults')}</div>`,
       'Applied instantly to this phone. They can only narrow the feed; to widen what the scraper collects, use Sync to backend.') +
 
