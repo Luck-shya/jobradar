@@ -182,4 +182,4 @@ JobRadar is an unofficial personal tool. It is not affiliated with any governmen
 
 ## License
 
-No license has been chosen yet, so all rights are reserved by default. Add a `LICENSE` file if you want others to reuse the code.
+[MIT](LICENSE) © 2026 Luck-shya. The vendored pdf.js keeps its Apache-2.0 license.
